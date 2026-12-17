@@ -286,11 +286,12 @@ const routeSegments = mapSim.roads.flatMap((r) =>
       p,
       dx,
       dz,
+      outer: r.b >= mapSim.fields.length,
       inv: 1 / (dx * dx + dz * dz),
-      x0: Math.min(p.x, q.x) - 4,
-      x1: Math.max(p.x, q.x) + 4,
-      z0: Math.min(p.z, q.z) - 4,
-      z1: Math.max(p.z, q.z) + 4,
+      x0: Math.min(p.x, q.x) - 9,
+      x1: Math.max(p.x, q.x) + 9,
+      z0: Math.min(p.z, q.z) - 9,
+      z1: Math.max(p.z, q.z) + 9,
     };
   }),
 );
@@ -305,11 +306,55 @@ function regionalRoadOrField(x, z) {
   for (const { p, dx, dz, inv, x0, x1, z0, z1 } of routeSegments) {
     if (x < x0 || x > x1 || z < z0 || z > z1) continue;
     const t = clamp(((x - p.x) * dx + (z - p.z) * dz) * inv, 0, 1);
-    if ((x - p.x - t * dx) ** 2 + (z - p.z - t * dz) ** 2 < 12) return true;
+    if ((x - p.x - t * dx) ** 2 + (z - p.z - t * dz) ** 2 < 72) return true;
   }
   return false;
 }
 const doorsBySite = new Map();
+// Break each run before a road crossing, including the return lane.
+function perimeter(g, b, i) {
+  const [x0, x1, z0, z1] = i ? [-56, 85, -42, 53] : [-145, 169, -186, 140];
+  for (const [x, z, X, Z] of [
+    [x0, z0, x1, z0],
+    [x1, z0, x1, z1],
+    [x1, z1, x0, z1],
+    [x0, z1, x0, z0],
+  ]) {
+    const n = Math.ceil(Math.hypot(X - x, Z - z) / 3.5);
+    const dx = (X - x) / n,
+      dz = (Z - z) / n;
+    let start = null;
+    for (let j = 0; j <= n; j++) {
+      const px = b.x + x + dx * j,
+        pz = b.z + z + dz * j;
+      const gate = routeSegments.some((s) => {
+        const t = clamp(((px - s.p.x) * s.dx + (pz - s.p.z) * s.dz) * s.inv, 0, 1);
+        return (px - s.p.x - s.dx * t) ** 2 + (pz - s.p.z - s.dz * t) ** 2 < 110;
+      });
+      if (!gate) {
+        start ??= j;
+        box(g, 0.105, 1.55, 0.105, 0x586266, px, 0.8, pz);
+      }
+      if (start != null && (gate || j === n)) {
+        const end = gate ? j - 1 : j;
+        const len = (end - start) * Math.hypot(dx, dz);
+        if (len > 0)
+          for (const h of [0.36, 0.83, 1.32])
+            box(
+              g,
+              len,
+              0.052,
+              0.052,
+              0x879291,
+              b.x + x + (dx * (start + end)) / 2,
+              h,
+              b.z + z + (dz * (start + end)) / 2,
+            ).rotation.y = Math.atan2(-dz, dx);
+        start = null;
+      }
+    }
+  }
+}
 function buildYard(g, b, L, lamp) {
   const x = b.x + L.yard,
     z = b.z;
@@ -368,11 +413,17 @@ function buildRegion() {
   addLandmarks(g);
   const strip = (a, b, c, w, y) => deckLine(g, a.x, a.z, b.x, b.z, w, c, y);
   const lamp = (x, z) => lines.push([x, 0.18, z, 0xffcb7b]);
-  for (const { p, dx, dz } of routeSegments) {
+  for (const { p, dx, dz, outer } of routeSegments) {
     const q = { x: p.x + dx, z: p.z + dz };
-    strip(p, q, 0x988962, 4.4, 0.006);
-    strip(p, q, 0x505555, 3.7, 0.012);
-    dashed(g, p.x, p.z, q.x, q.z, 0.12, 0xe2d7b0, 0.024, 5, 26);
+    const L = Math.hypot(dx, dz),
+      lane = outer ? mapSim.outerLane : 0;
+    const parallel = (a, k) => ({ x: a.x - (dz * k) / L, z: a.z + (dx * k) / L });
+    const a = parallel(p, lane / 2),
+      b = parallel(q, lane / 2);
+    strip(a, b, 0x988962, 4.4 + lane, 0.006);
+    strip(a, b, 0x505555, 3.7 + lane, 0.012);
+    dashed(g, a.x, a.z, b.x, b.z, 0.12, 0xe2d7b0, 0.024, 5, 26);
+    for (const k of [-1.64, lane + 1.64]) strip(parallel(p, k), parallel(q, k), 0xb6b9ab, 0.075, 0.023);
     const n = Math.ceil(Math.hypot(dx, dz) / 130);
     for (let i = 0; i < n; i++)
       lamp(p.x + (i * dx) / n - (dz / n) * 0.11, p.z + (i * dz) / n + (dx / n) * 0.11);
@@ -380,10 +431,30 @@ function buildRegion() {
   for (const [i, b] of mapSim.fields.entries()) {
     const L = mapSim.layout[i];
     const x = b.x;
+    perimeter(g, b, i);
+    const link = (x1, z1, x2, z2) => {
+      deckLine(g, x + x1, b.z + z1, x + x2, b.z + z2, 4.6, 0x55595b, 0.042);
+      deckLine(g, x + x1, b.z + z1, x + x2, b.z + z2, 0.09, 0xe7b94b, 0.051);
+    };
+    if (i) {
+      link(44, -3, 44, 14);
+      link(44, 14, 36, 14);
+    } else {
+      link(78, -148, 78, 103);
+      link(63, 37, 78, 37);
+      link(64, -2, 78, -2);
+      link(69, -86, 78, -86);
+      for (const stand of L.stands.filter((p) => !p.heli && !p.s)) link(stand.x, stand.z, stand.x, -2);
+    }
+    const ax = i ? 36 : 63,
+      az = i ? 14 : 37;
+    slab(g, x + ax - 4, b.z + az - 4, x + ax + 8, b.z + az + 9, 0.04, 0x858681);
+    textDecal(g, 'C', 2, 2, x + ax, 0.054, b.z + az, 0);
+
     for (const [index, r] of L.strips.entries()) {
       if (!i && index < 2) continue;
       const { z, w, lane } = r,
-        sign = i ? b.z - 19 : [-102, -166, 85][index - 2];
+        sign = i ? b.z - 23 : [-106, -169, 82][index - 2];
       const north = sign - 9,
         south = i ? b.z + 28 : z + 9;
       slab(g, x - w - 3, north, x + w + 3, south, 0.01, 0x868c6c);
@@ -416,6 +487,10 @@ function buildRegion() {
         for (const d of [-1, 1])
           deckLine(g, s.x + d * 2.8, s.z - 2, s.x + d * 2.8, s.z + 2, 0.07, 0xe9e5d5, 0.046);
       }
+      for (const stand of L.stands.filter((p) => !p.heli && p.s === index)) {
+        deckLine(g, stand.x, stand.z - 1, stand.x, stand.z - 6, 0.075, 0xe5be67, 0.052);
+      }
+      deckLine(g, x - w + 2, sign + 7, x + w - 2, sign + 7, 0.075, 0xe5be67, 0.052);
       for (const sx of [-1, 1])
         for (let j = 0; j < 18; j++) {
           const x = b.x + sx * (w + 3);
@@ -425,6 +500,11 @@ function buildRegion() {
     buildYard(g, b, L, lamp);
     for (const site of L.sites) {
       const { x, z, kind } = site;
+      if (!i && kind === 'hangar' && z > -30 && z < 0) {
+        const old = PARKING.hangars.find((p) => p.x === x);
+        if (old) doorsBySite.set(site.id, old.panels);
+        continue;
+      }
       if (kind === 'battery') {
         const rig = buildRegionalRig('battery');
         rig.root.position.set(x, 0.05, z);
@@ -466,6 +546,13 @@ function buildRegion() {
         const h = { x, z, w: 10, d: 7, size: 'medium' };
         dynamic.push(...buildHangar(g, h, BASE.winMat));
         doorsBySite.set(site.id, h.panels);
+        for (const k of [-1, 1]) {
+          box(g, 0.19, 2.52, 0.27, 0x40494c, x + 4.82 * k, 1.35, z + 3.6);
+          for (let n = 0; n < 4; n++)
+            box(g, 0.22, 0.12, 0.3, n % 2 ? 0x252831 : 0xe8bb4a, x + 4.82 * k, 0.22 + n * 0.18, z + 3.61);
+          box(g, 0.52, 0.18, 0.29, 0xf4dda3, x + 4.1 * k, 2.94, z + 3.6);
+        }
+        deckLine(g, x, z + 3.5, x, z + 7.5, 0.095, 0xefbe58, 0.067);
         if (kind === 'shop') {
           box(g, 4, 2.35, 5.6, 0x686e69, x + 6.4, 1.23, z);
           box(g, 4.2, 0.2, 5.9, 0x404e53, x + 6.4, 2.5, z);

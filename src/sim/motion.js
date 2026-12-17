@@ -1,6 +1,7 @@
 import {
   clamp,
   groundPace,
+  outerLane,
   dist,
   fields,
   layout,
@@ -41,7 +42,7 @@ export const airStates = new Set([
 export const airborne = (u) =>
   u.kind === 'air' && (airStates.has(u.mode) || (u.mode === 'liftRoll' && u.y > 0))
 import { outOfService } from './stores.js'
-import { drive } from './streets.js'
+import { drive, taxiClear } from './streets.js'
 export const canLaunch = (u) =>
   !outOfService(u) && !u.manual && u.kind === 'air' && u.mode === 'parked' && !u.order && !u.lift
 export const canLand = (u) =>
@@ -59,6 +60,10 @@ export function move(u, p, speed, dt) {
     const result = drive(u, p, speed, dt)
     if (result != null) return result
   }
+  if (u.kind === 'air' && !taxiClear(u, p, speed * dt)) {
+    u.v = 0
+    return false
+  }
   const d = dist(u, p),
     k = Math.min(1, (speed * dt) / Math.max(0.0001, d, Math.abs((p.y ?? 0) - u.y)))
   if (d > 0.01) turn(u, heading(u, p), 2.3, dt)
@@ -68,10 +73,49 @@ export function move(u, p, speed, dt) {
   u.v = speed
   return k === 1
 }
+// Trim each corner into a short quadratic arc, keeping the end points on
+// the painted connectors. The same route is used by cargo and repair jobs.
+export function taxiPath(u, raw) {
+  const p = [[u.x, u.z, 0, 0]]
+  for (const v of raw) if (v[2] || Math.hypot(v[0] - p.at(-1)[0], v[1] - p.at(-1)[1]) > 0.01) p.push(v)
+  const list = []
+  for (let i = 1; i < p.length; i++) {
+    const a = p[i - 1],
+      b = p[i],
+      c = p[i + 1]
+    if (!c || c[2] || b[2] || a[2]) {
+      list.push(b)
+      continue
+    }
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]),
+      m = Math.hypot(c[0] - b[0], c[1] - b[1])
+    const r = Math.min(2.6, l * 0.45, m * 0.45)
+    if (!r || Math.abs((b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0])) < 0.01) {
+      list.push(b)
+      continue
+    }
+    for (let j = 0; j <= 6; j++) {
+      const t = j / 6
+      const axis = (k) => b[k] + (((a[k] - b[k]) * r) / l) * (1 - t) ** 2 + (((c[k] - b[k]) * r) / m) * t * t
+      list.push([axis(0), axis(1), 0, j ? 3 : b[3]])
+    }
+  }
+  return list
+}
 export function along(u, dt) {
   const p = u.path[0]
   if (!p) return true
-  const speed = p[3]
+  let speed = p[3]
+  if (u.kind === 'air' && !u.heli && !u.y && !p[2]) {
+    const desired = Math.atan2(p[1] - u.z, p[0] - u.x)
+    const gap = Math.abs(angle(desired - u.h))
+    if (gap > 0.55) {
+      turn(u, desired, 1.85, dt)
+      u.v = Math.max(0, u.v - 7 * dt)
+      return false
+    }
+    if (gap > 0.15) speed = Math.min(speed, 3)
+  }
   u.v += clamp(speed - u.v, -4 * dt, 3.6 * dt)
   if (move(u, point(p[0], p[1], p[2]), Math.max(0.6, u.v), dt)) u.path.shift()
   return !u.path.length
@@ -129,7 +173,7 @@ export function approach(u, s) {
       13 - t * 3,
     ])
   }
-  u.path.push([s.x - s.w + 6, z, 0, 9], [s.x + s.w - 19, z, 0, 8], [s.x + s.w - 2, z, 0, 3])
+  u.path.push([s.x - s.w + 6, z, 0, 9], [s.x + s.w - 19, z, 0, 8], [s.x + s.w - 3, z, 0, 3])
 }
 // Both central strips share the curved approach. Stagger entry only while
 // the preceding aircraft still occupies that curve, not during touchdown.
@@ -150,11 +194,11 @@ function freeStrip(world, u, landing) {
     !(b.arrivals[k] > world.s.t) &&
     !world.s.sites.some((p) => p.base === u.base && p.strip === k && p.hp <= 0)
   if (!open(i)) {
-    // Parallel central runways share a taxi lane. Other aprons can use
-    // another runway if theirs is shut.
+    // Only the central pair share a departure lane. A diverted arrival
+    // uses the east connector to reach its own apron.
     const closed = world.s.sites.some((p) => p.base === u.base && p.strip === i && p.hp <= 0)
     if (i < 2 && strips.length > 1 && open(1 - i)) i = 1 - i
-    else if (closed || landing) i = strips.findIndex((_, k) => open(k))
+    else if (closed && landing) i = strips.findIndex((_, k) => open(k))
     else return null
     if (i < 0) return null
   }
@@ -239,13 +283,37 @@ export function moveAir(world, u, dt) {
     }
     const strip = layout[u.base].strips[pad.s]
     if (s.bases[u.base].taxi[pad.s] > s.t) return
+    // Reserve the merge before leaving the stand. Waiting on the lane
+    // itself can trap an aircraft already travelling west.
+    if (
+      s.units.some(
+        (v) =>
+          v !== u &&
+          v.kind === 'air' &&
+          !v.dead &&
+          v.y < 1 &&
+          (Math.abs(v.z - strip.lane) < 5 || (v.mode === 'taxi' && Math.abs(v.z - strip.lane) < 10)) &&
+          v.x > u.x - 11 &&
+          v.x < u.x + 19,
+      )
+    )
+      return
     s.bases[u.base].taxi[pad.s] = s.t + 2.4
     u.mode = 'taxi'
-    u.path = [
+    u.path = taxiPath(u, [
       [u.x, strip.lane, 0, 2.8],
-      [strip.x - strip.w, strip.lane, 0, 5.5],
-    ]
+      [strip.x - strip.w + 3, strip.lane, 0, 5.5],
+    ])
   } else if (mode === 'taxi') {
+    // Stay outside the turning envelope if a later arrival reaches
+    // this merge after we have left the parking stand.
+    const lane = layout[u.base].strips[pad.s].lane
+    if (
+      lane - u.z >= 4 &&
+      lane - u.z < 5 &&
+      world.traffic.some((v) => v !== u && Math.abs(v.z - lane) < 4 && v.x > u.x - 5 && v.x < u.x + 14)
+    )
+      return
     // Keep the queue spaced on the taxiway.
     if (
       world.traffic.some(
@@ -266,11 +334,13 @@ export function moveAir(world, u, dt) {
       return
     }
     u.mode = 'roll'
-    u.path = [
-      [strip.x - strip.w, strip.z, 0, 3.6],
-      [strip.x - strip.w + 4, strip.z, 0, 4],
+    const x = !u.base && u.strip < 2 ? -64 : strip.x - strip.w
+    u.path = taxiPath(u, [
+      [x, strip.lane, 0, 3],
+      [x, strip.z, 0, 3.6],
+      [x + 4, strip.z, 0, 4],
       [strip.x + 8, strip.z, 0, 14],
-    ]
+    ])
   } else if (mode === 'roll') {
     if (!world.operable(u.base, u.strip)) return
     openThreshold(world, u)
@@ -366,11 +436,22 @@ export function moveAir(world, u, dt) {
     }
     const strip = layout[u.base].strips[u.strip]
     u.mode = 'taxiIn'
-    u.path = [
-      [u.x, strip.lane, 0, 3],
-      [pad.x, strip.lane, 0, 5],
+    const x = !u.base && u.strip < 2 ? 64 : strip.x + strip.w - 2
+    const lane = layout[u.base].strips[pad.s].lane
+    const transfer =
+      lane === strip.lane
+        ? []
+        : [
+            [78, strip.lane, 0, 6],
+            [78, lane, 0, 6],
+          ]
+    u.path = taxiPath(u, [
+      [x, strip.z, 0, 3],
+      [x, strip.lane, 0, 3],
+      ...transfer,
+      [pad.x, lane, 0, 5],
       [pad.x, pad.z, 0, 2.5],
-    ]
+    ])
   } else if (mode === 'taxiIn') {
     if (!along(u, dt)) {
       if (u.path.length <= 2) release(world, u)
@@ -428,7 +509,7 @@ export function moveRoad(world, u, dt) {
   // Incoming vehicles own the centre at the border. Keep departures on
   // the outer lane through the edge itself, including on a damaged road.
   const outside = r.b >= fields.length && world.streets?.active
-  const lane = outside && u.dir > 0 ? 4.8 * Math.min(1, u.s / 22) : 0
+  const lane = outside && u.dir > 0 ? outerLane * Math.min(1, u.s / 22) : 0
   const offset = lane + (outside ? u.dir : 1) * verge
   const next = clamp(
     u.s + u.dir * dt * (u.enemy ? groundPace.visitor : groundPace.road) * profile(u).pace * roadFactor(hp),
@@ -452,7 +533,10 @@ export function moveRoad(world, u, dt) {
   // should not reverse into the incoming queue to reach the road origin.
   const pullingOut =
     world.streets?.active && u.node < fields.length && (u.dir === 1 ? next : r.length - next) < 14
-  const p = onRoad(r, pullingOut ? next + u.dir * 9 : next)
+  // Once a gate is congested, keep a forward destination beyond the
+  // obstruction. Advance the route cursor only by actual forward travel.
+  const bypass = world.streets?.active && (u.bypassTo > world.s.t || u.offroad || dist(u, onRoad(r, u.s)) > 8)
+  const p = onRoad(r, next + u.dir * (pullingOut ? 9 : bypass ? 14 : 0))
   u.offroad = verge > 0
   if (offset !== 0) {
     const a = onRoad(r, next - 20),
@@ -466,7 +550,13 @@ export function moveRoad(world, u, dt) {
     beforeZ = u.z
   const reached = move(u, p, u.enemy ? groundPace.visitor : groundPace.road, dt)
   u.v = Math.hypot(u.x - beforeX, u.z - beforeZ) / dt
-  if (reached || dist(u, p) < 3 || (u.v > 0.1 && dist(u, p) < (pullingOut ? 19 : 6))) u.s = next
+  if (reached || dist(u, p) < 3 || (u.v > 0.1 && dist(u, p) < (pullingOut ? 19 : bypass ? 17 : 6))) {
+    u.s = next
+    u.stall = 0
+  } else {
+    u.stall = (u.stall || 0) + dt
+    if (u.stall > 1.2) u.bypassTo = world.s.t + 4
+  }
   // Hand off at the gate perimeter. Occupied junctions should not require
   // every vehicle to touch the very same point before it can enter the yard.
   if (!reached && (next === 0 || next === r.length)) {

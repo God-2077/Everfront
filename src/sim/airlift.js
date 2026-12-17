@@ -1,6 +1,7 @@
 import { fields, layout, point, dist } from './map.js'
 import {
   approachBusy,
+  taxiPath,
   openThreshold,
   move,
   along,
@@ -17,7 +18,27 @@ import {
 export const carrierType = (u) =>
   ['c130', 'c17'].includes(u.role) ? 'plane' : ['uh60', 'uh1'].includes(u.role) ? 'heli' : null
 export const liftNames = { plane: '运输机', heli: '运输直升机' }
-const apron = (i) => point(fields[i].x + (i ? 14 : 46), fields[i].z + (i ? 34 : 40))
+const apron = (i) => point(fields[i].x + (i ? 36 : 63), fields[i].z + (i ? 14 : 37))
+function apronRoute(u, i, home = false) {
+  const p = apron(i),
+    s = slotPos(u)
+  const path = [
+    wp(s),
+    [s.x, layout[i].strips[s.s].lane, 0, 4],
+    ...apronLinks(i, layout[i].strips[s.s]),
+    wp(p),
+  ]
+  if (home) path.reverse()
+  if (u.heli) return [[u.x, u.z, 6, 3], [(home ? s : p).x, (home ? s : p).z, 6, 7], wp(home ? s : p, 3)]
+  return taxiPath(u, path.slice(1))
+}
+function apronLinks(i, strip) {
+  const x = fields[i].x + (i ? 44 : 78)
+  return [
+    [x, strip.lane, 0, 6],
+    [x, apron(i).z, 0, 5],
+  ]
+}
 const wp = (p, v = 5) => [p.x, p.z, 0, v]
 const distanceTime = (a, b, heli) => dist(fields[a], fields[b]) / (heli ? 76 : 110) + (heli ? 14 : 64)
 export class Airlift {
@@ -51,7 +72,7 @@ export class Airlift {
     plane.contact = plane.wing = plane.rank = 0
     plane.back = false
     plane.bank = 0
-    plane.path = [wp(apron(plane.base))]
+    plane.path = apronRoute(plane, plane.base)
     plane.mode = plane.base === from ? 'loadTaxi' : 'liftTaxi'
     plane.task = plane.base === from ? '驶往装载区' : '前往接运'
     this.log(
@@ -78,7 +99,7 @@ export class Airlift {
     if (!u || u.dead) return
     if (g.mode === 'boarding') {
       const a = apron(g.base)
-      if (move(g, point(a.x - 5 - g.rank * 4, a.z + 4), 5, dt)) g.mode = 'loading'
+      if (move(g, point(a.x + (g.base ? 10 : 4), a.z + 5 + g.rank * 4), 5, dt)) g.mode = 'loading'
     } else if (
       g.mode === 'loading' &&
       u.mode === 'loading' &&
@@ -130,13 +151,13 @@ export class Airlift {
       const strip = layout[m.at].strips[u.strip]
       u.path = u.heli
         ? [[u.x, u.z, 8, 3]]
-        : [
-            [u.x, strip.lane, 0, 4],
+        : taxiPath(u, [
+            ...apronLinks(m.at, strip).reverse(),
             [strip.x - strip.w, strip.lane, 0, 6],
             [strip.x - strip.w, strip.z, 0, 4],
             [strip.x + 9, strip.z, 0, 14],
             [strip.x + strip.w + 18, strip.z, 14, 18],
-          ]
+          ])
       u.mode = 'liftRoll'
       u.task = '运输起飞'
     } else if (u.mode === 'liftRoll') {
@@ -177,7 +198,14 @@ export class Airlift {
       if (!along(u, dt)) return
       m.at = target
       const strip = layout[target].strips[u.strip]
-      u.path = u.heli ? [] : [[u.x, strip.lane, 0, 4], [pad.x, strip.lane, 0, 5], wp(pad)]
+      u.path = u.heli
+        ? []
+        : taxiPath(u, [
+            [strip.x + strip.w - 2, strip.z, 0, 3],
+            [strip.x + strip.w - 2, strip.lane, 0, 4],
+            ...apronLinks(target, strip),
+            wp(pad),
+          ])
       u.mode = 'loadTaxi'
     } else if (u.mode === 'loadTaxi') {
       if (u.path.length < 3) release(this, u)
@@ -220,7 +248,8 @@ export class Airlift {
       u.path = []
       u.task = m.leg === 2 ? '运输返航' : '准备起运'
     } else if (u.mode === 'liftPark') {
-      if (!move(u, slotPos(u), 4, dt)) return
+      if (!u.path?.length) u.path = apronRoute(u, u.base, true)
+      if (!along(u, dt)) return
       delete u.lift
       u.mode = 'parked'
       u.h = u.heli ? 0 : -Math.PI / 2

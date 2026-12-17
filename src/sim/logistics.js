@@ -440,9 +440,13 @@ export class Logistics extends Airlift {
         path.push(...workRoute(crew.base, t, possible, s.health))
       } else {
         const field = fields[t.base]
-        const x = field.x - (t.base ? 43 : 74)
-        if (t.z < field.z + 7) path.push([x, crew.z, 0, 6], [x, t.z + 4, 0, 6])
-        path.push([t.x, t.z + (t.kind === 'strip' ? 2 : 7), 0, 5])
+        // Service northern buildings from behind the hangars. The old
+        // approach cut between a parked aircraft and the western guard post.
+        const x = field.x - (t.base ? 51 : 79)
+        const north = t.base && t.z < field.z - 8
+        const z = t.z + (t.kind === 'strip' ? 2 : north ? -7 : 7)
+        if (t.z < field.z + 7) path.push([x, crew.z, 0, 6], [x, z, 0, 6])
+        path.push([t.x, z, 0, 5])
       }
       s.jobs[t.id] = crew.id
       const homePath = path

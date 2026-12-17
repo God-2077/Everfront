@@ -2,7 +2,7 @@ import { X, Z, fields, layout, clamp, dist } from './map.js'
 
 // Per-world, per-tick reservations. Navigation scratch never enters a save file.
 const owners = new WeakMap()
-const obstacles = layout.map((l) =>
+export const obstacles = layout.map((l) =>
   l.sites
     .filter((p) => p.kind !== 'strip')
     .map((p) => {
@@ -35,6 +35,27 @@ for (let i = 1; i < fields.length; i++) {
     { x: b.x + 7.8, z: b.z + 14, a: 6.7, b: 3.1 },
   )
 }
+// Include the non-interactive legacy buildings and keep the rotor apron clear.
+for (const [x, z, a, b] of [
+  [-24, -35, 5.6, 6.4],
+  [4, -34, 4.5, 3.3],
+  [30, -32.5, 4, 3.6],
+  [52, 32, 6.8, 5.2],
+  [40, 42, 6.8, 5.2],
+  [27, -21.6, 3.8, 3.7],
+  [32.5, -21.6, 3.8, 3.7],
+  [-70.6, -5.8, 3.4, 3.4],
+  [41.2, -9.2, 3.3, 3.4],
+  [2.8, 30.4, 3.3, 3.3],
+  [-41, -41, 9.4, 6.2],
+  [-4, 32, 4.5, 3.9],
+])
+  obstacles[0].push({ x, z, a, b })
+for (const [i, l] of layout.entries()) {
+  for (const p of l.stands) if (p.heli) obstacles[i].push({ x: p.x, z: p.z, a: 4, b: 4, pad: true })
+  const shop = l.sites.find((p) => p.kind === 'shop')
+  obstacles[i].push({ x: shop.x + 6.4, z: shop.z, a: 3.7, b: 4.5 })
+}
 const sep = 3.45
 const key = (x, z) => Math.floor(x / 8) * 8192 + Math.floor(z / 8)
 const turns = [0, 0.32, -0.32, 0.66, -0.66, 1.04, -1.04, 1.37, -1.37, 1.68, -1.68, 2.2, -2.2, Math.PI]
@@ -46,7 +67,16 @@ const inside = (p, x, z) => Math.abs(x - p.x) < p.a && Math.abs(z - p.z) < p.b
 function blocked(blocks, u, x, z) {
   if (!blocks) return false
   for (const p of blocks) {
-    if (!inside(p, x, z) || (p.id && u.service?.bay === p.id && u.service.type === 'shop')) continue
+    if (!inside(p, x, z) || (p.pad && !u.staff)) continue
+    if (
+      p.id &&
+      u.service?.bay === p.id &&
+      u.service.type === 'shop' &&
+      ['enter', 'exit'].includes(u.service.stage) &&
+      Math.abs(x - p.x) < 1 &&
+      z >= p.z - 0.1
+    )
+      continue
     if (!inside(p, u.x, u.z) || Math.hypot(x - p.x, z - p.z) < Math.hypot(u.x - p.x, u.z - p.z)) return true
   }
   return false
@@ -65,7 +95,13 @@ export class Traffic {
     }
     this.cells.clear()
     for (const u of units)
-      if (u.kind === 'ground' && !u.dead && !u.gone && u.mode !== 'waiting' && u.mode !== 'cargo')
+      if (
+        (u.kind === 'ground' || (!u.heli && u.y < 1)) &&
+        !u.dead &&
+        !u.gone &&
+        u.mode !== 'waiting' &&
+        u.mode !== 'cargo'
+      )
         this.register(u)
   }
   register(u) {
@@ -89,6 +125,7 @@ export class Traffic {
           for (const v of cell)
             if (
               u !== v &&
+              u.carrier !== v.id &&
               !v.gone &&
               v.mode !== 'cargo' &&
               Math.abs(v.x - u.x) < 7 &&
@@ -118,7 +155,13 @@ function detour(u, p, c, blocks) {
         v !== u &&
         Math.abs(v.x - u.x) < 40 &&
         Math.abs(v.z - u.z) < 40 &&
-        (v.mode === 'idle' || v.waitFor || v.service?.stage === 'work' || v.manual?.arrived)
+        (v.mode === 'parked' ||
+          v.mode === 'queued' ||
+          (v.mode === 'road' && v.v < 0.2) ||
+          v.mode === 'idle' ||
+          v.waitFor ||
+          v.service?.stage === 'work' ||
+          v.manual?.arrived)
       )
         parked.push(v)
   const start = { x: u.x, z: u.z, i: 0, j: 0, g: 0, d: dist(u, p), score: 0 }
@@ -154,6 +197,29 @@ function detour(u, p, c, blocks) {
   c.path = path
   c.goal = { x: p.x, z: p.z }
 }
+// Share the apron occupancy grid with aircraft. Progress along the
+// assigned taxiway is suspended while a predecessor clears the junction.
+export function taxiClear(u, p, step) {
+  const c = owners.get(u)
+  if (!c || u.y > 1 || u.heli || p.y > 1) return true
+  const d = Math.max(0.00001, dist(u, p)),
+    k = Math.min(1, step / d)
+  const x = u.x + (p.x - u.x) * k,
+    z = u.z + (p.z - u.z) * k
+  const blocks = boxes(u.x, u.z)
+  if (blocks)
+    for (const b of blocks) {
+      if (b.pad || (b.id && b.id === u.service?.bay)) continue
+      if (inside(b, x, z) && !inside(b, u.x, u.z)) return false
+    }
+  for (const v of c.grid.neighbors(u)) {
+    if (v.y > 1 || v.carrier === u.id) continue
+    const limit = v.kind === 'ground' ? 3.15 : Math.abs(u.z - v.z) > 3.1 ? 3.1 : 3.65
+    const gap = (x - v.x) ** 2 + (z - v.z) ** 2
+    if (gap < limit * limit && gap < (u.x - v.x) ** 2 + (u.z - v.z) ** 2 - 1e-7) return false
+  }
+  return true
+}
 export function drive(u, p, speed, dt) {
   const c = owners.get(u)
   if (!c) return
@@ -165,7 +231,9 @@ export function drive(u, p, speed, dt) {
     c.stuck = 0
     return true
   }
-  if (u.mode === 'road') {
+  if (c.cool > 0) c.cool -= dt
+  if (c.bypass > 0) c.bypass -= dt
+  if (u.mode === 'road' && !(c.bypass > 0)) {
     for (const v of near)
       if (
         v.mode === 'road' &&
@@ -174,15 +242,22 @@ export function drive(u, p, speed, dt) {
         ((v.s - u.s) * u.dir > 0 || (u.s === v.s && v.id < u.id)) &&
         dist(u, v) < 4.6
       ) {
+        c.queue = (c.queue || 0) + dt
+        if (c.queue > 2 + (u.id % 4) * 0.25) {
+          c.bypass = 5
+          c.queue = 0
+          c.stuck = 2
+          break
+        }
         u.v = 0
         return false
       }
   }
-  if (c.path?.length && dist(c.goal, p) > 3) c.path = []
+  c.queue = 0
+  if (c.path?.length && dist(c.goal, p) > (u.mode === 'road' ? 22 : 6)) c.path = []
   if (c.path?.length && dist(u, c.path.at(-1)) < 0.6) c.path.pop()
-  if (c.cool > 0) c.cool -= dt
   if (c.stuck > 1.25) {
-    if (blocks && u.mode !== 'raid' && u.mode !== 'road' && !(c.cool > 0)) {
+    if ((blocks || near.length) && !(c.cool > 0)) {
       detour(u, p, c, blocks)
       c.cool = 3.8 + (u.id % 5)
     }
@@ -191,8 +266,8 @@ export function drive(u, p, speed, dt) {
   }
   const to = c.path?.at(-1) || p
   const theta = Math.atan2(to.z - u.z, to.x - u.x),
-    step = Math.min(speed * dt, d)
-  if (!blocks && !near.length && d <= speed * dt) {
+    step = Math.min(speed * dt, dist(u, to))
+  if (!blocks && !near.length && !c.path?.length && d <= speed * dt) {
     u.x = p.x
     u.z = p.z
     u.h = theta
@@ -223,7 +298,7 @@ export function drive(u, p, speed, dt) {
     }
     if (hit) continue
     const progress = d - Math.hypot(x - p.x, z - p.z)
-    c.stuck = progress < step * 0.35 ? c.stuck + dt : Math.max(0, c.stuck - dt * 0.35)
+    c.stuck = !c.path?.length && progress < step * 0.35 ? c.stuck + dt : Math.max(0, c.stuck - dt * 0.35)
     if (diff && Math.abs(diff) > 1 && wall && !c.path?.length) c.stuck += dt
     u.h += clamp(Math.atan2(Math.sin(h - u.h), Math.cos(h - u.h)), -dt * 4, dt * 4)
     u.x = x

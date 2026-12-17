@@ -18,10 +18,8 @@ const BASE_LAYOUT = {
   chIn: [-44, -4], chOut: [19.5, 66.5],
   // remote stands at both ends of the apron (slabs joined to it, kept inside the fence): stand xs, rows (z)
   remote: [{ x0: -67.2, x1: -42, z1: -17.6, xs: [-63, -54], rows: [-9] }, { x0: 42, x1: 66, z1: -26, xs: [49, 58], rows: [-9, -20] }],
-  // the perimeter fence (clockwise): a rectangle with chamfered corners and, west, an annex around the approach lights
+  // Kept as the central landscaping boundary. The regional perimeter encloses the new aprons.
   fence: [[-80, -6], [-80, -56], [-72, -64], [72, -64], [80, -56], [80, 60], [72, 68], [-25, 68], [-61, 68], [-72, 68], [-80, 60], [-80, 32], [-108, 32], [-108, -6]],
-  gate: 7,                                                  // fence segment with the main gate (index of its first point)
-  towers: [2, 4, 6, 9, 12],                                 // fence corners with a guard tower
   fuel: [[-47, -40], [-40, -44], [-35, -40]], FUEL_R: 1.85,  // fuel farm tanks (the spur road runs in between)
   // vehicle sheds with a roll-up door [x, z, w, d, door face 'n' / 'e' / 's' / 'w', depot point this far in front of the
   // door]: the crew depots west / east (the cargo yard) and the heliport's; ground vehicles set off from inside and drive
@@ -57,12 +55,12 @@ function insetPoly(P, d) {
    barracks, out to the Patriot battery, behind the hangars to the tower, the ops buildings, the fuel farm and the
    radar, and the perimeter road just inside the fence (its points pulled 5 units in toward the centre) */
 BL.roads = [
-  [[-43, 67.5], [-43, 53], [-36, 47], [-24, 40], [-14, 27.2], [36, 27.2], [44, 35]],   // in at the gate, between the south runway and the heliport
-  [[-36, 47], [-41, 41], [-41, 34.5]], [[5.5, 27.2], [5.5, 48.5]],
+  [[-85, 49], [-14, 49], [-14, 27.2], [36, 27.2]],
+  [[5.5, 27.2], [5.5, 48.5]],
   [[-44, -26], [-44, -28.7], [36, -28.7], [40, -26]],
   [[-43, -28.7], [-43, -41.5]], [[-18, -28.7], [-18, -38]], [[4, -28.7], [4, -32.2]], [[16, -28.7], [16, -33.5]], [[30, -28.7], [30, -30.6]],
   [[36, -28.7], [41, -36]], [[-2, -28.7], [-2, -47.5]],
-  (() => { const f = insetPoly(BL.fence, 5); return [...f, f[0]]; })()
+  [[-75,-56],[75,-56],[75,62]],
 ];
 BL.ROAD_W = 1.6;
 /* how far (x, z) is from the nearest road's centreline */
@@ -269,33 +267,6 @@ function buildRoads(p) {
     for (const [x, z] of r) cyl(p, W / 2, W / 2, 0.04, 10, C, x, 0.001, z).castShadow = false;
   }
 }
-/* fence: posts (one instanced mesh), three wires and concertina on top (merged), a gap with a barrier at the gate */
-function buildFence(p) {
-  const pts = BL.fence, posts = [], wireMat = M(0x6c7074);
-  for (let i = 0; i < pts.length; i++) {
-    const [ax, az] = pts[i], [bx, bz] = pts[(i + 1) % pts.length], L = Math.hypot(bx - ax, bz - az), n = Math.ceil(L / 3.2);
-    const gate = i === BL.gate, g0 = 0.45, g1 = 0.55;
-    for (let k = 0; k <= n; k++) { const u = k / n; if (gate && u > g0 && u < g1) continue; posts.push([ax + (bx - ax) * u, az + (bz - az) * u]); }
-    const seg = (u0, u1) => {
-      const x0 = ax + (bx - ax) * u0, z0 = az + (bz - az) * u0, x1 = ax + (bx - ax) * u1, z1 = az + (bz - az) * u1, l = Math.hypot(x1 - x0, z1 - z0), r = Math.atan2(-(z1 - z0), x1 - x0);
-      for (const y of [0.35, 0.8, 1.25]) { const m = box(p, l, 0.025, 0.025, wireMat, (x0 + x1) / 2, y, (z0 + z1) / 2); m.rotation.y = r; m.castShadow = false; }
-      const c = box(p, l, 0.2, 0.2, M(0x5a5e62), (x0 + x1) / 2, 1.5, (z0 + z1) / 2); c.rotation.y = r; c.castShadow = false;
-    };
-    if (gate) {
-      seg(0, g0); seg(g1, 1);
-      const gx = ax + (bx - ax) * 0.5, gz = az + (bz - az) * 0.5, r = Math.atan2(-(bz - az), bx - ax);
-      const bar = box(p, L * 0.1, 0.08, 0.08, 0xd03a2a, gx, 0.9, gz); bar.rotation.y = r;           // barrier
-      const hx = gx + Math.sin(r) * 2.2 + Math.cos(r) * 3, hz = gz + Math.cos(r) * 2.2 - Math.sin(r) * 3;   // guard hut, inside, beside the road
-      box(p, 1.3, 1.3, 1.3, WALL, hx, 0.65, hz).rotation.y = r; box(p, 1.45, 0.12, 1.45, ROOF_MAT, hx, 1.36, hz).rotation.y = r;
-      BL.gatePos = new V3(gx, 0, gz); BL.gateOut = new V3(-Math.sin(r), 0, -Math.cos(r));          // outward normal of the gate (the fence runs clockwise)
-    } else seg(0, 1);
-  }
-  const geo = new THREE.CylinderGeometry(0.05, 0.05, 1.7, 4); geo.translate(0, 0.85, 0);
-  const inst = new THREE.InstancedMesh(geo, M(0x6c7074), posts.length), m4 = new THREE.Matrix4();
-  posts.forEach(([x, z], i) => inst.setMatrixAt(i, m4.makeTranslation(x, 0, z)));
-  inst.castShadow = true; inst.receiveShadow = true; p.add(inst);
-  return inst;
-}
 /* guard tower at a fence corner, with a searchlight sweeping the ground outside (cone only) */
 function buildGuardTower(p, x, z, outAng) {
   for (const [a, b] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) strut(p, new V3(x + a, 0, z + b), new V3(x + a * 0.7, 3.2, z + b * 0.7), 0.06, 0x6a5e4c);
@@ -397,9 +368,9 @@ function buildBase() {
   for (const G of BL.garages) GARAGE_DOORS.push(...buildGarage(g, G, win));
   for (const [x, z] of BL.fuel) { obstacle(g, x, z, BL.FUEL_R * 2, BL.FUEL_R * 2, 2.12, 0, roundRoof(x, z, BL.FUEL_R, 2.12)); cyl(g, BL.FUEL_R - 0.05, BL.FUEL_R - 0.05, 2.0, 12, 0xd8d8d0, x, 1.0, z); cyl(g, BL.FUEL_R, BL.FUEL_R, 0.12, 12, ROOF_MAT, x, 2.06, z); }   // fuel farm
   // --- fence, guard towers, gate road
-  dyn.push(buildFence(g));
+  // The regional perimeter replaces the old fence through the expanded aprons.
   const guards = [];
-  for (const i of BL.towers) { const [x, z] = BL.fence[i]; guards.push(buildGuardTower(g, x * 0.97, z * 0.97, Math.atan2(-z, x))); }
+  for (const [x,z] of [[-141,-182],[165,-182],[165,136],[-141,136]]) guards.push(buildGuardTower(g,x,z,Math.atan2(-z,x)));
   // The regional engine owns every movable vehicle, so the baked vehicles and the
   // enemy-column road stub are omitted here. The base keeps its buildings, lights
   // and airfield geometry.

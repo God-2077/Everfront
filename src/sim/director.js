@@ -40,7 +40,10 @@ import { castArc, cueMount, passTraffic, beginActions, availableAction, bookActi
 import { carrierType } from './airlift.js'
 import { border, castRole, choreograph, reportSource, profile, sides } from './theater.js'
 import { waves, updateControl, highPatrol, levelsOfPressure, composition, space } from './campaign.js'
-import { planServices } from './support.js'
+import { canTarget, surface } from './targets.js'
+import { arrangeCars, driveColumn, columnPace } from './columns.js'
+import { bombRun } from './drops.js'
+import { planServices, scramble } from './support.js'
 import { Logistics } from './logistics.js'
 
 export const raidNames = { air: '空中袭扰', ground: '地面来袭', mixed: '联合来袭' }
@@ -228,6 +231,7 @@ export class Director extends Logistics {
     if (!b.threat) b.rebalanced = false
     const rule = levels[b.level]
     const aircraft = air
+    scramble(this, air, b, inbound)
     const stock = aircraft.filter((u) => canLaunch(u) && (u.readyAt <= s.t || b.level === 5))
     for (const u of aircraft) u.standby = false
     for (const [n, u] of stock.entries()) u.standby = n < rule.ready
@@ -309,6 +313,8 @@ export class Director extends Logistics {
     const airplanes = composition('air', air, config),
       cars = composition('ground', ground, config)
     if (!airplanes || !cars) return false
+    // Allow the slowest participating flight to reach the objective before the on-station clock expires.
+    const transitPace = airPace.visitor * Math.min(1, ...airplanes.filter((role) => role !== 'e3').map((role) => profile({ role }).pace))
     const id = ++s.seq
     const r = {
       id,
@@ -319,6 +325,7 @@ export class Director extends Logistics {
       origin,
       side,
       offroad,
+      transitPace,
       formation: config?.formation || 'auto',
       escort: kind === 'mixed' && !!config?.escort,
       intensity: config?.intensity || 0,
@@ -335,7 +342,7 @@ export class Director extends Logistics {
         Math.max(0, (config?.intensity || 0) - 3) * 95 +
         (ground && !offroad
           ? (this.travel(entry, target) * groundPace.road) / groundPace.visitor
-          : dist(fields[target], origin) / (ground ? groundPace.cross : airPace.visitor)),
+          : dist(fields[target], origin) / (ground ? columnPace : transitPace)),
       report: false,
       phase: '入境',
       initial: air + ground,
@@ -355,6 +362,7 @@ export class Director extends Logistics {
       (u) => u.kind === 'air' && !u.dead && u.entry === entry && u.mode === 'waiting',
     )
     const releaseAt = Math.max(s.t, ...gateBusy.map((u) => u.at + 1.25))
+    if (!ground) r.until += releaseAt - s.t + (air - 1) * 0.32
     for (let j = 0; j < air + ground; j++) {
       const isAir = j < air
       const u = this.make(target, isAir ? 'air' : 'ground', 0, isAir ? airplanes[j] : cars[j - air], true)
@@ -439,6 +447,7 @@ export class Director extends Logistics {
     if (!lead) return
     r.air = squad.filter((u) => u.kind === 'air').length
     r.ground = r.strength - r.air
+    if (r.ground) arrangeCars(r, squad)
     if (r.escort) r.column = squad.find((v) => v.kind === 'ground' && v.mode !== 'waiting')?.id
     if (r.leave) {
       if (!r.report) {
@@ -503,7 +512,7 @@ export class Director extends Logistics {
         if (alt >= 0) {
           r.changed = true
           r.target = alt
-          r.until += dist(fields[alt], b) / 47
+          r.until += dist(fields[alt], b) / (r.transitPace || airPace.visitor)
           r.arrived = 0
           this.log('来袭编队转向 ' + fields[alt].name, 'warn')
         }
@@ -515,7 +524,7 @@ export class Director extends Logistics {
     if (!r.planned && r.mission && r.mission !== 'auto' && r.mission !== 'base') {
       r.until = Math.max(
         r.until,
-        s.t + 95 + dist(lead, goal) / (r.kind === 'ground' ? groundPace.cross : airPace.visitor),
+        s.t + 95 + dist(lead, goal) / (r.kind === 'ground' ? columnPace : (r.transitPace || airPace.visitor)),
       )
       r.planned = true
     }
@@ -532,10 +541,21 @@ export class Director extends Logistics {
     const stations = s.sites.filter((v) => v.hp && v.base === r.target)
     passTraffic(this, r, foe)
     const wing = allies.filter((u) => u.contact === r.id || (u.manual && u.mode === 'flight' && !u.back))
-    const crew = allies.filter((u) => u.kind === 'ground')
+    const crew = allies.filter(surface)
     const nearBase = fields[r.target]
+    const escorted = foe.find((a) => a.role === 'bomber' && !a.leaving)
     const clash = (u, t, power) => {
-      if (!t || u.service || u.waitFor || u.dead || t.dead || s.t < u.cool || u.burst || !profile(u).reach)
+      if (
+        !t ||
+        !canTarget(u, t) ||
+        u.service ||
+        u.waitFor ||
+        u.dead ||
+        t.dead ||
+        s.t < u.cool ||
+        u.burst ||
+        !profile(u).reach
+      )
         return false
       const gap = dist(u, t.center || t)
       if (gap > profile(u).reach || !availableAction(this, u, t)) return false
@@ -575,7 +595,7 @@ export class Director extends Logistics {
         target.kind === 'air' &&
         !target.dead &&
         !target.skirmished &&
-        target.role !== 'e3'
+        !['e3', 'bomber'].includes(target.role)
       ) {
         // Give the encounter its own animation beat before the next travel leg.
         target.skirmished = true
@@ -586,9 +606,7 @@ export class Director extends Logistics {
     for (const u of crew) {
       if (!['flak', 'shield', 'guard'].includes(u.role) || u.cool > s.t) continue
       const target = next(
-        nearFoes(u).filter(
-          (t) => !t.dead && availableAction(this, u, t) && t.kind === (u.role === 'guard' ? 'ground' : 'air'),
-        ),
+        nearFoes(u).filter((t) => !t.dead && availableAction(this, u, t) && canTarget(u, t)),
         u,
       )
       cueMount(this, u, (u.manual?.target && this.byId.get(u.manual.target)) || target)
@@ -621,15 +639,20 @@ export class Director extends Logistics {
         nearby.filter(
           (a) =>
             !a.dead &&
-            a.mode === 'flight' &&
+            (a.mode === 'flight' || (u.kind === 'ground' && canTarget(u, a) && a.kind === 'air')) &&
             availableAction(this, u, a) &&
-            (a.manual || u.manual || a.contact === r.id || a.id === r.victim || u.kind === 'ground'),
+            (a.manual ||
+              u.manual ||
+              a.contact === r.id ||
+              a.id === r.victim ||
+              u.kind === 'ground' ||
+              (escorted && dist(escorted, a) < 160)),
         ),
         u,
       )
       const road = sections[r.section]
       const goal = next(
-        (board ? nearby : crew).filter((v) => v.kind === 'ground' && !v.dead && availableAction(this, u, v)),
+        (board ? nearby : crew).filter((v) => surface(v) && !v.dead && availableAction(this, u, v)),
         u,
       )
       const site =
@@ -649,11 +672,29 @@ export class Director extends Logistics {
         } else if (u.role === 'flak' || u.role === 'shield') cueMount(this, u, flyer)
         continue
       }
+      if (u.role === 'bomber') {
+        const previous = this.byId.get(u.dropTarget) || s.sites.find((v) => v.id === u.dropTarget)
+        if (
+          !previous ||
+          previous.dead ||
+          !previous.hp ||
+          !canTarget(u, previous) ||
+          dist(previous, u) > 400
+        ) {
+          const mark =
+            goal && dist(goal, u) < 180 && (r.objective === 'column' || u.rank % 2 || !site)
+              ? goal
+              : site || goal
+          if (mark && dist(mark, u) < 400 && bookAction(this, u, mark)) u.dropTarget = mark.id
+        }
+        continue
+      }
       const choose =
         flyer &&
         u.role !== 'bomber' &&
         dist(flyer, u) < profile(u).reach &&
-        (u.rank % 2 || r.objective === 'patrol')
+        (u.rank % 2 || r.objective === 'patrol' || escorted)
+      if (choose && escorted) u.task = '轰炸机护航'
       const focus = r.mission && r.mission !== 'auto'
       const ordered = u.manual?.target && this.byId.get(u.manual.target)
       const target =
@@ -674,9 +715,11 @@ export class Director extends Logistics {
                   ? null
                   : victim && dist(u, victim) < 54
                     ? victim
-                    : goal && dist(u, goal) < 45 && this.rand() < 0.55
+                    : u.strike && goal && goal.kind === 'air' && dist(u, goal) < profile(u).reach
                       ? goal
-                      : site)
+                      : goal && dist(u, goal) < 45 && this.rand() < 0.55
+                        ? goal
+                        : site)
       if (u.kind === 'air' && r.phase === '协同袭扰') {
         const objective =
           r.objective === 'column' && victim && dist(victim, u) < 850
@@ -840,8 +883,7 @@ export class Director extends Logistics {
       } else {
         u.crossCountry = true
         const aim = r.mission && r.mission !== 'auto' && r.mission !== 'base' ? r.goal : fields[u.base]
-        const p = circle(aim || nodes[u.base], s.t * 0.16 + u.rank, 8 + (u.rank % 5) * 2)
-        move(u, p, Math.min(groundPace.cross, Math.max(1, dist(u, p))), dt)
+        driveColumn(this, r, u, aim || nodes[u.base], dt)
       }
       return
     }
@@ -865,8 +907,10 @@ export class Director extends Logistics {
       fly(u, circle(u, u.h + (u.id % 2 ? 1 : -1), 25), height(u) + 4, 22, dt)
       return
     }
+    if (u.role === 'bomber' && bombRun(this, u, dt)) return
     if (animatePass(this, u, dt)) return
-    const convoy = r.escort && u.role !== 'e3' && u.rank % 3 === 0 && this.byId.get(r.column)
+    const convoy =
+      r.escort && !['e3', 'bomber'].includes(u.role) && u.rank % 3 === 0 && this.byId.get(r.column)
     if (convoy && !convoy.dead && !u.skirmished) {
       u.task = '随队护航'
       fly(u, circle(convoy, s.t * 0.11 + u.rank, 95 + u.rank * 1.5), height(u), 18, dt)
@@ -874,7 +918,8 @@ export class Director extends Logistics {
     }
     const guide = u.guide && this.byId.get(u.guide)
     if (guide && !guide.dead && !guide.skirmished && !u.skirmished && !r.arrived) {
-      u.task = r.split ? u.group + ' · 编队飞行' : '合编飞行'
+      u.task =
+        guide.role === 'bomber' && u.fast ? '轰炸机护航' : r.split ? u.group + ' · 编队飞行' : '合编飞行'
       followWing(u, guide, dt)
       return
     }

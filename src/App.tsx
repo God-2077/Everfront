@@ -381,6 +381,14 @@ function Resources({ u }: { u: World['list'][number] }) {
             </b>
           </span>
         )}
+        {!!a.maxBombs && (
+          <span>
+            炸弹{' '}
+            <b>
+              {a.bombs}/{a.maxBombs}
+            </b>
+          </span>
+        )}
         {a.maxArcs > 0 && (
           <span>
             导弹{' '}
@@ -514,12 +522,14 @@ function Commands({ w }: { w: World }) {
         <>
           <Resources u={u} />
           <div className="orderGrid">
-            {actions.map(([id, label, Icon]) => (
-              <button key={id} aria-pressed={w.pending === id} onClick={cmd('direct', id)}>
-                <Icon size={16} />
-                {id === 'return' && w.mode === 'ground' ? '回场' : label}
-              </button>
-            ))}
+            {actions
+              .filter(([id]) => w.list.some((m) => m.actions?.includes(id)))
+              .map(([id, label, Icon]) => (
+                <button key={id} aria-pressed={w.pending === id} onClick={cmd('direct', id)}>
+                  <Icon size={16} />
+                  {id === 'return' && w.mode === 'ground' ? '回场' : label}
+                </button>
+              ))}
           </div>
         </>
       )}

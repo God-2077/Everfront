@@ -1,4 +1,6 @@
 import { clamp, dist, point, X, Z } from './map.js'
+import { canTarget } from './targets.js'
+import { bombRun } from './drops.js'
 import { canLaunch, fly, height, move, circle } from './motion.js'
 import { releaseMember } from './formations.js'
 import { withdrawal } from './campaign.js'
@@ -14,6 +16,40 @@ const labels = {
   repair: '维修',
   supply: '补给',
   auto: '自主调度',
+}
+export function commandsFor(u) {
+  if (
+    u.dead ||
+    u.gone ||
+    u.order ||
+    u.lift ||
+    u.job ||
+    u.escort ||
+    u.carrier ||
+    ['waiting', 'cargo'].includes(u.mode)
+  )
+    return []
+  const list = ['auto']
+  if (u.service || u.waitFor || u.refuel || u.receiver) return list
+  if (!u.enemy) {
+    if (!u.staff || u.hp < 100) list.push('repair')
+    if (!u.staff || u.stock < u.capacity || u.fuel < u.tank) list.push('supply')
+    list.push('return')
+  } else list.push('retreat')
+  if (
+    u.leaving ||
+    outOfService(u) ||
+    u.back ||
+    (u.kind === 'air' && !['flight', 'parked', 'queued', 'taxi', 'roll', 'climb'].includes(u.mode))
+  )
+    return list
+  list.push('move')
+  if (!u.staff) list.push('patrol')
+  if (u.fast || u.strike || ['flak', 'guard', 'shield', 'bomber'].includes(u.role)) {
+    list.push('chase')
+    if (u.fast || ['flak', 'shield'].includes(u.role)) list.push('intercept')
+  }
+  return list
 }
 function clear(w, u) {
   if (!u.manual) return
@@ -40,15 +76,8 @@ export function issue(w, ids, action, p, target) {
   const group = w.s.units.filter(
     (u) =>
       selected.has(u.id) &&
-      !u.dead &&
-      !u.gone &&
-      !u.order &&
-      !u.lift &&
-      !u.job &&
-      !u.escort &&
-      !u.carrier &&
-      !['waiting', 'cargo'].includes(u.mode) &&
-      (!track || (t && !t.dead && t.enemy !== u.enemy)),
+      commandsFor(u).includes(action) &&
+      (!track || (t && !t.dead && t.enemy !== u.enemy && canTarget(u, t))),
   )
   const eligible = group.filter(
     (v) =>
@@ -84,7 +113,10 @@ export function issue(w, ids, action, p, target) {
     if (u.service || u.waitFor || u.refuel || u.receiver) continue
     if (!track && !pointOrder) {
       clear(w, u)
-      if (action === 'repair' || action === 'supply') u.needHome = !u.enemy
+      if (action === 'repair' || action === 'supply') {
+        if (u.staff) u.reloadRequested = action === 'supply'
+        else u.needHome = !u.enemy
+      }
       if (u.enemy) withdrawal(w, u)
       else if (air && u.mode !== 'parked') w.recall(u)
       else if (!air) u.mode = u.staff ? 'returnStaff' : 'parking'
@@ -146,10 +178,11 @@ export function manualMove(w, u, dt) {
   }
   if (air && u.mode !== 'flight') return false
   const t = w.byId.get(m.target)
-  if (m.target && (!t || t.dead || t.gone)) {
+  if (m.target && !canTarget(u, t)) {
     clear(w, u)
     return true
   }
+  if (t && u.role === 'bomber' && bombRun(w, u, dt)) return true
   if (air && u.burst && animatePass(w, u, dt)) return true
   if (t) {
     if (!u.enemy && air && m.action === 'intercept' && !m.joined) {

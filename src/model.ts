@@ -5,12 +5,15 @@ export type UnitType = 'air' | 'ground' | 'building' | 'enemy' | 'crew'
 export interface Unit {
   kind?: Order
   mission?: string
+  actions: string[]
   resources: {
     health: number
     fuel: number
     tank: number
     rounds: number
     maxRounds: number
+    bombs?: number
+    maxBombs?: number
     arcs: number
     maxArcs: number
     capacity: number

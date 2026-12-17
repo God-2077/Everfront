@@ -164,7 +164,7 @@ function propeller(g, x, y, z, r, n, c) {
   return { pr, disc, blades: pr.children.filter(o => o.isGroup) };
 }
 function spinProps(props, spin, ang) {
-  for (const p of props) { p.pr.rotation.x = ang; for (const b of p.blades) b.visible = spin < 0.7 || Math.random() < 0.5; p.disc.material.opacity = 0.25 * smoothstep(0.4, 1, spin); }
+  for (const p of props) { p.pr.rotation.x = ang; p.disc.material.opacity = 0.25 * smoothstep(0.4, 1, spin); }
 }
 /* engine glow: one sprite per nozzle following st.glow */
 function glows(g, list, s) { return list.map(([x, y, z]) => glowSprite(g, x, y, z, s)); }
@@ -288,18 +288,18 @@ function buildE3(color) {
   return jetModel(g, gr, [], 0, 0, { more(dt, st) { if (st.airborne) dome.rotation.y += dt * 0.6; } });
 }
 /* ---------- KC-46 Pegasus — 50.5 m 767 tanker: the flying boom under the tail (lowered for a refuelling pass) ---------- */
-const KC46_BOOM = { x: -2.32, y: 0.12, len: 1.45, down: 0.5 };   // pivot (model units), length, lowered angle (rad)
+const KC46_BOOM = mapSim.boom;
 function buildKC46(color) {
   const g = new THREE.Group(), C = M(color || 0xb4b9be), C2 = M(0x9ca2a8), fy = 0.4;
   airlinerBody(g, C, C2, 5.05, 0.25, [[0.7, 0.22], [-0.85, 2.4], [-1.12, 2.4], [-0.42, 0.22]], [[0.62, 0.95, 0.52, 0.12]], fy);
   for (const s of [-1, 1]) tube(g, -0.85, -0.45, 0.04, 0.04, 0xd0d4d8, fy - 0.1, s * 1.75, 6);   // wing refuelling pods
-  const B = KC46_BOOM, boom = new THREE.Group(); boom.position.set(B.x, fy + B.y - 0.28, 0); g.add(boom);
+  const B = KC46_BOOM, boom = new THREE.Group(); boom.position.set(B.x, B.y, 0); g.add(boom); boom.name = "boom";
   const bm = tube(boom, -B.len, 0, 0.022, 0.03, 0x8a9096, 0, 0, 6); bm.castShadow = false;
   for (const s of [-1, 1]) box(boom, 0.18, 0.012, 0.16, 0x8a9096, -B.len * 0.7, 0, s * 0.09).rotation.x = s * 0.5;   // ruddevators
   const gr = gear(g, [[1.65, 0, 't'], [-0.1, 0.42, 'b4'], [-0.1, -0.42, 'b4']], 0.18);
   mergeStatic(g, [gr, boom]);
   let ext = 0;
-  return jetModel(g, gr, [], 0, 0, { more(dt, st) { ext += ((st.hoseOut || 0) - ext) * Math.min(1, dt * 0.9); boom.rotation.z = lerp(0.12, B.down, ext); boom.scale.x = lerp(0.75, 1, ext); } });
+  return jetModel(g, gr, [], 0, 0, { more(dt, st) { ext = st.hoseOut || 0; boom.rotation.z = lerp(0.12, B.down, ext); boom.scale.x = lerp(0.75, 1, ext); } });
 }
 
 /* ---------- C-130J family — 29.8 m, high wing, four six-bladed turboprops, beaver-tail ramp ----------
@@ -322,6 +322,7 @@ function buildC130(v, color) {
     noseCone(g, 0.52, wy - 0.02, 0.05, 0.1, D, 8);
     props.push(propeller(g, 0.58, wy - 0.02, s * z, 0.22, 3));
   }
+  for (const p of props) p.pr.name = "prop";
   const dyn = [...props.flatMap(p => [p.pr, ...p.blades])];
   let hoses = [];
   if (kc) for (const s of [-1, 1]) {

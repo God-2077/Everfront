@@ -325,7 +325,12 @@ export function rendezvous(world, u, dt) {
 // Stagger four slots per row for larger formations. Follow the moving slot
 // through turns rather than steering every member toward a common point.
 export function followWing(u, lead, dt) {
-  const index = Math.max(0, u.rank - (u.rank > lead.rank ? 1 : 0))
+  // A slot belongs to its member, including across turns and save/load.
+  if (u.slotLeader !== lead.id) {
+    u.slotLeader = lead.id
+    u.flightSlot = Math.max(0, u.rank - (u.rank > lead.rank ? 1 : 0))
+  }
+  const index = u.flightSlot
   const row = 1 + Math.floor(index / 4)
   const side = (index % 2 ? -1 : 1) * (1 + (index % 4 >= 2 ? 1 : 0) + (row % 2 ? 0 : 0.5))
   const c = Math.cos(lead.h),
@@ -335,6 +340,9 @@ export function followWing(u, lead, dt) {
     z = lead.z - sn * back + c * side * 11
   const vx = c * lead.v + (x - u.x) * 0.92,
     vz = sn * lead.v + (z - u.z) * 0.92
-  const v = Math.min(135, Math.max(8, Math.hypot(vx, vz)))
+  // Limit closing speed so a late arrival can brake before its assigned row.
+  const gap = Math.hypot(x - u.x, z - u.z)
+  const limit = u.enemy ? lead.v + Math.sqrt(18 * gap) : 135
+  const v = Math.min(135, limit, Math.max(8, Math.hypot(vx, vz)))
   fly(u, point(u.x + vx, u.z + vz), lead.y + (row % 4) * 2.2, v, dt, false, true)
 }

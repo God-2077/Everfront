@@ -8,7 +8,7 @@ const profiles = {
   f35: ['多用途机', 1, 1.05, 1.08, 166, '连发 / 弹出'],
   mq9: ['无人机', 0.76, 0.8, 0.7, 112, '弧线'],
   a10: ['攻击机', 0.86, 0.92, 0.85, 122, '连续曳光'],
-  bomber: ['轰炸机', 0.82, 0.66, 0.65, 162, '弹出'],
+  bomber: ['轰炸机', 0.82, 0.66, 0.65, 0, '机腹投弹'],
   e3: ['预警机', 0.81, 0.7, 0.72, 0, '空中预警'],
   c17: ['重型运输机', 0.86, 0.78, 0.72, 0, '车辆运输'],
   kc46: ['加油机', 0.93, 0.77, 0.73, 0, '支援'],
@@ -68,7 +68,7 @@ export function castRole(i, size) {
 export function coverage(u) {
   if (u.dead || u.gone || u.mode === 'waiting' || u.mode === 'cargo') return 0
   if (u.kind === 'radar') return u.hp === 100 ? 4300 : u.hp > 0 ? 1450 : 0
-  if (u.kind === 'ground') return 240
+  if (u.kind === 'ground') return 145
   if (u.mode === 'flight' || u.mode === 'inbound') return u.role === 'e3' ? 6100 : 1780
   return 0
 }
@@ -109,7 +109,6 @@ export function choreograph(world, r, group, allies) {
   const leaders = new Map()
   for (const u of group) {
     if (u.kind !== 'air' || u.manual || u.leaving) continue
-    delete u.guide
     if (u.role === 'e3') {
       const length = Math.max(1, dist(front, anchor))
       const f = clamp(1 - 2350 / Math.max(length, 4300), 0.15, 0.74)
@@ -139,11 +138,21 @@ export function choreograph(world, r, group, allies) {
       u.role === 'e3' ||
       u.skirmished ||
       (r.goal && dist(front, r.goal) < 420)
-    )
+    ) {
+      delete u.guide
       continue
-    const key = r.split && !u.joined ? u.rank % Math.max(2, r.groups || 1) : 0
+    }
+    // Split flights use their own compact rows. Keep global rank for rejoining.
+    const stride = r.split && !u.joined ? Math.max(2, r.groups || 1) : 1
+    const key = stride === 1 ? -1 : u.rank % stride
     const guide = leaders.get(key)
-    if (!guide) leaders.set(key, u)
-    else u.guide = guide.id
+    if (!guide) {
+      leaders.set(key, u)
+      delete u.guide
+    } else if (u.guide !== guide.id || u.slotStride !== stride) {
+      u.guide = u.slotLeader = guide.id
+      u.slotStride = stride
+      u.flightSlot = Math.max(0, Math.floor((u.rank - guide.rank) / stride) - 1)
+    }
   }
 }

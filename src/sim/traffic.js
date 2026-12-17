@@ -68,6 +68,7 @@ export class AirTraffic {
         }
         // Start separating before hulls touch. Locked takeoff and landing
         // paths are left to their runway scheduler.
+        if (u.refuel === v.id || v.refuel === u.id) continue
         const future = clamp(-(dx * vx + dz * vz) / (vx * vx + vz * vz + 1e-12), 0, 0.6 / dt)
         const fx = dx + vx * future,
           fz = dz + vz * future

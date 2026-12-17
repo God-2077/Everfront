@@ -1,8 +1,13 @@
+import { updateDrops } from './drops.js'
+import { couple } from './docking.js'
+export { boom, socket, aircraftScale } from './docking.js'
 import { initSupport, doors, serviceMove, progress } from './support.js'
 import { provision, consume } from './stores.js'
 import { Traffic } from './streets.js'
 import { issue, manualMove } from './orders.js'
 export { progress, issue }
+export { outerLane } from './map.js'
+export { commandsFor } from './orders.js'
 import {
   sections,
   groundPace,
@@ -123,6 +128,12 @@ export class Region extends Director {
     const { s } = this
     s.pulses ??= []
     s.clips ??= []
+    if (saved && !(s.serviceVersion >= 4)) {
+      for (const p of s.sites) {
+        const site = layout[p.base]?.sites.find((q) => q.id === p.id)
+        if (site) Object.assign(p, { kind: site.kind, x: site.x, z: site.z })
+      }
+    }
     if (saved) {
       for (const L of layout)
         for (const site of L.sites) if (!s.sites.some((p) => p.id === site.id)) s.sites.push({ ...site })
@@ -351,7 +362,7 @@ export class Region extends Director {
         if (!this.responses.has(u.wing)) this.responses.set(u.wing, [])
         this.responses.get(u.wing).push(u)
       }
-      if (u.mode === 'taxi' || u.mode === 'road') this.traffic.push(u)
+      if (['taxi', 'roll', 'taxiIn', 'liftRoll', 'loadTaxi', 'road'].includes(u.mode)) this.traffic.push(u)
       if (u.contact && u.mode === 'flight') this.opponents.set(u.contact, u)
       if (
         u.wing &&
@@ -420,15 +431,22 @@ export class Region extends Director {
       else if (u.enemy) this.enemy(u, dt)
       else if (u.kind === 'air') moveAir(this, u, dt)
       else moveGround(this, u, dt)
+      if (u.kind === 'air') {
+        u.vx = (u.x - x) / dt
+        u.vy = (u.y - oldY) / dt
+        u.vz = (u.z - z) / dt
+      }
       consume(u, x, z, dt)
       if (u.kind === 'air' && !u.burst)
         u.pitch = (u.pitch || 0) * 0.75 + 0.25 * Math.atan2(u.y - oldY, Math.max(5, u.v) * dt)
     }
     doors(this, dt)
     this.airTraffic.resolve(this, dt)
+    couple(this, dt)
     updateContacts(this)
     stepBeats(this, dt)
     updatePulses(this, dt)
+    updateDrops(this, dt)
     if (s.units.some((u) => u.gone)) s.units = s.units.filter((u) => !u.gone)
   }
   travel(a, b) {
@@ -487,6 +505,7 @@ export class Region extends Director {
     const slots = new Set()
     for (const u of s.units) {
       if (
+        (u.role === 'bomber' && (!Number.isInteger(u.bombs) || u.bombs < 0 || u.bombs > u.maxBombs)) ||
         !Number.isFinite(u.fuel + u.rounds + u.arcs + u.stock) ||
         u.fuel < -0.0001 ||
         u.rounds < -0.0001 ||

@@ -55,7 +55,10 @@ function units() {
       hidden: u.mode === 'cargo',
       status: world.status(u),
       p: u,
-      hp: u.hp < 100 && !u.dead ? Math.max(0, u.hp) : undefined,
+      hp:
+        u.hp < (u.maxHp || 100) && !u.dead
+          ? Math.max(0, Math.round((100 * u.hp) / (u.maxHp || 100)))
+          : undefined,
       lost: u.dead,
       color: u.dead
         ? '#c38e78'
@@ -303,8 +306,8 @@ function enableControls(canvas) {
       view.az += angleWrap(curr.angle - prev.angle) / DEG;
     } else if (e.buttons === 2 || e.shiftKey) {
       view.fixed = false;
-      view.az -= (x - old.x) * 0.32;
-      view.el = clamp(view.el + (y - old.y) * 0.24, view.zoom > 55 ? -55 : 6, 87);
+      view.az += (x - old.x) * 0.32;
+      view.el = clamp(view.el - (y - old.y) * 0.24, view.zoom > 55 ? -55 : 6, 87);
     } else moveMap(x - old.x, y - old.y);
   };
   canvas.onpointerup = (e) => {

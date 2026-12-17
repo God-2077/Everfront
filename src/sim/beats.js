@@ -1,6 +1,7 @@
 import { fields, point, dist, clamp, X, Z, sections } from './map.js'
 import { spend, empty } from './stores.js'
 import { profile } from './theater.js'
+import { canTarget, sight, surface } from './targets.js'
 import { beginBurst } from './pulses.js'
 
 // Reserve animation slots per game actor, across incidents. Rebuilding
@@ -25,7 +26,7 @@ function addAction(w, id, source, role) {
   row.set(source, role)
 }
 export function availableAction(w, u, t) {
-  if (!t) return false
+  if (!t || (u.role === 'flak' && !canTarget(u, t))) return false
   const row = w.actions?.get(t.id)
   if (!row || row.has(u.id)) return true
   if (row.size >= 3) return false
@@ -41,7 +42,7 @@ export function bookAction(w, u, t) {
 // independent of the camera, and is applied when the animation ends.
 export function castArc(world, u, t, power) {
   const { s } = world
-  if (!availableAction(world, u, t)) return false
+  if (u.role === 'bomber' || !availableAction(world, u, t)) return false
   if (!spend(u, u.role === 'guard' ? 'rounds' : 'arcs')) return false
   bookAction(world, u, t)
   const dest = t.center || t
@@ -54,7 +55,7 @@ export function castArc(world, u, t, power) {
   const reaction = t.kind === 'air' && t.mode === 'flight' && t.role !== 'e3'
   const roll = reaction ? world.rand() : 1
   const blocked = roll < (close ? 0.36 : 0.28)
-  const split = blocked && !close
+  const split = blocked && !close && t.role !== 'bomber'
   const clip = {
     source: u.id,
     target: t.id,
@@ -62,7 +63,8 @@ export function castArc(world, u, t, power) {
     reactAt: s.t + delay,
     outcome: blocked ? (split ? 'split' : 'evade') : world.rand() < power ? 'hit' : 'miss',
     reaction,
-    response: roll < 0.64 ? (close ? 'evade' : 'split') : null,
+    surface: surface(t),
+    response: roll < 0.64 ? (close || t.role === 'bomber' ? 'evade' : 'split') : null,
     air: actor,
     beat: profile(u).style,
     h: actor ? u.h : (u.mount ?? u.h ?? 0),
@@ -103,6 +105,7 @@ function resolveClips(world) {
       s.clips[live++] = clip
       continue
     }
+    if (target.kind === 'air' && clip.surface != null && clip.surface !== surface(target)) continue
     if (clip.outcome === 'hit') world.damage(target, target.kind === 'air' && target.hp > 60 ? 52 : 66)
   }
   s.clips.length = live
@@ -111,6 +114,7 @@ function resolveClips(world) {
 export function cueMount(world, u, t) {
   if (
     !t ||
+    !canTarget(u, t) ||
     !t.id ||
     !profile(u).reach ||
     u.service ||
@@ -138,9 +142,9 @@ function pose(world, u, dt) {
       : u.track.startsWith('r')
         ? sections[Number(u.track.slice(1))]
         : s.sites.find((p) => p.id === u.track)
-  const at = v?.center || v
+  const at = v && sight(u, v.center || v)
   if (
-    !v ||
+    !canTarget(u, v) ||
     u.service ||
     u.waitFor ||
     empty(u) ||
@@ -168,7 +172,7 @@ function pose(world, u, dt) {
   if (Math.abs(delta) > 0.11 || Math.abs(tilt - u.tilt) > 0.12 || u.cool > s.t) return
   if (!bookAction(world, u, v)) return
   u.task = u.role === 'flak' ? '连续曳光' : '阵地值勤'
-  if (u.role === 'flak' || (u.role === 'guard' && v.kind === 'ground')) {
+  if (u.role === 'flak' || (u.role === 'guard' && surface(v))) {
     if (u.burst) return
     beginBurst(world, u, v)
     u.cool = s.t + (u.role === 'flak' ? 0.15 : 2.6)

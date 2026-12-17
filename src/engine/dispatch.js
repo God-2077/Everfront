@@ -19,6 +19,11 @@ function buildActor(u, key) {
     mesh = model.group;
     mesh.scale.setScalar(cls.spec.scale);
     model.setFold(0);
+    if (!u.heli && u.role !== 'kc46' && !u.enemy) {
+      const s = mapSim.socket(u.role);
+      cyl(mesh, 0.053, 0.074, 0.125, 10, 0x434b55, s.x, s.y - 0.0625, 0).name = 'socket';
+      cyl(mesh, 0.051, 0.051, 0.012, 10, 0xd1ac61, s.x, s.y, 0);
+    }
   } else if (u.role === 'fueler' || u.role === 'ammo') {
     mesh = VEH_BUILD[u.role]();
     mesh.scale.setScalar(1.55);
@@ -165,13 +170,15 @@ function syncActors(dt) {
     m.position.set(u.x, Math.max(0.068, u.y), u.z);
     m.rotation.set(u.bank || 0, -u.h, u.pitch || 0, 'YZX');
     if (a.model) {
-      a.mesh.scale.setScalar(a.spec.scale * (1 + 0.32 * clamp((50 - CFG.zoom) / 28, 0, 1)));
+      a.mesh.scale.setScalar(u.heli ? a.spec.scale : mapSim.aircraftScale(u.role));
       a.fwd.set(Math.cos(u.h), 0, Math.sin(u.h));
       a.v = u.v;
       a.gearDown = u.y < 4;
       a.glow = u.mode === 'roll' || u.mode === 'climb' ? 0.95 : u.y > 2 ? 0.36 : 0;
       if (u.mode !== 'parked') a.rotorAng += dt * 30;
-      a.hoseOut = u.receiver && u.docked ? 1 : 0;
+      a.engineOn = !u.dead && !['parked', 'queued'].includes(u.mode);
+      a.airborne = u.y > 0;
+      a.hoseOut = u.boom || 0;
       a.model.tick(dt, a);
       for (const l of a.nav) l.visible = u.mode !== 'parked';
       AIRCRAFT.push(a);
@@ -326,34 +333,69 @@ function embers(p, n) {
 }
 // Stamp the exact simulated positions. The mesh is a rendering pool, not a
 // second animation clock. A missed streak continues on its original line.
+let bombMesh;
+function drawDrops() {
+  const list = world.s.bombs;
+  if (!bombMesh && list?.length) {
+    const geo = new THREE.SphereGeometry(1, 10, 6).scale(0.42, 0.12, 0.12);
+    bombMesh = new THREE.InstancedMesh(
+      geo,
+      new THREE.MeshPhongMaterial({ color: 0x51583d, shininess: 32 }),
+      1440,
+    );
+    bombMesh.frustumCulled = false;
+    scene.add(bombMesh);
+  }
+  if (!bombMesh) return;
+  bombMesh.count = 0;
+  for (const b of list || []) {
+    batchPose.position.set(b.x, b.y, b.z);
+    batchPose.rotation.set(0, -Math.atan2(b.vz, b.vx), Math.atan2(b.vy, Math.hypot(b.vx, b.vz)), 'YZX');
+    batchPose.updateMatrix();
+    bombMesh.setMatrixAt(bombMesh.count++, batchPose.matrix);
+  }
+  bombMesh.instanceMatrix.needsUpdate = true;
+}
 let streakPool;
 function drawPulses(span) {
   if (streakPool?.mesh.visible) streakPool.update(1);
-  if (!world.s.pulses.length || CFG.zoom <= sceneLimit()) return;
+  if ((!world.s.pulses.length && !world.s.afterglow?.length) || CFG.zoom <= sceneLimit()) return;
   const pos = new V3(),
     dir = new V3();
-  for (const p of world.s.pulses) {
-    if (Math.abs(p.x - CAM_TGT.x) > span || Math.abs(p.z - CAM_TGT.z) > span) continue;
-    if (!streakPool) streakPool = new Tracers(scene, 768);
-    pos.set(p.x, p.y, p.z);
-    dir.set(p.dx, p.dy, p.dz);
-    const len = Math.min(p.score === 38 ? 2.9 : 3.6, 0.3 + ((p.span ?? 0.32) - p.life) * 135);
-    const width = clamp(1.85 / ENV.ppu, 0.043, 0.104);
-    const warm = p.score === 3 || p.score === 38;
-    streakPool.spawn(pos, dir, { life: 0.32, len, w: width * 0.64, color: warm ? 0xff7432 : 0xffa24c });
-    const head = streakPool.spawn(pos, dir, {
-      life: 0.32,
-      len: len * 0.43,
-      w: width,
-      color: warm ? 0xffcd72 : 0xfff5bf,
-    });
-    streakPool.mesh.setColorAt(
-      (streakPool.next + streakPool.n - 1) % streakPool.n,
-      head.col.multiplyScalar(2.35),
-    );
-    if (p.index % 3 === 0)
-      FX.flash.spawn(pos, { s0: width * 4, s1: width, life: 0.045, color: 0xffc26e, a0: 0.46 });
-  }
+  for (const list of [world.s.pulses, world.s.afterglow || []])
+    for (const p of list) {
+      if (Math.abs(p.x - CAM_TGT.x) > span || Math.abs(p.z - CAM_TGT.z) > span) continue;
+      if (!streakPool) streakPool = new Tracers(scene, 768);
+      pos.set(p.x, p.y, p.z);
+      dir.set(p.dx, p.dy, p.dz);
+      const len = Math.min(p.score === 38 ? 2.9 : 3.6, 0.3 + ((p.span ?? 0.32) - p.life) * 135);
+      const width = clamp(1.85 / ENV.ppu, 0.043, 0.104);
+      const fade = p.fade ?? 1;
+      const warm = p.flak || p.score === 3 || p.score === 38;
+      const tail = streakPool.spawn(pos, dir, {
+        life: 0.32,
+        len,
+        w: width * 0.64 * fade,
+        color: warm ? 0xff7432 : 0xffa24c,
+      });
+      if (fade < 1)
+        streakPool.mesh.setColorAt(
+          (streakPool.next + streakPool.n - 1) % streakPool.n,
+          tail.col.multiplyScalar(fade),
+        );
+      const head = streakPool.spawn(pos, dir, {
+        life: 0.32,
+        len: len * 0.43,
+        w: width * fade,
+        color: warm ? 0xffcd72 : 0xfff5bf,
+      });
+      streakPool.mesh.setColorAt(
+        (streakPool.next + streakPool.n - 1) % streakPool.n,
+        head.col.multiplyScalar(2.35 * fade),
+      );
+      if (fade === 1 && p.index % 3 === 0)
+        FX.flash.spawn(pos, { s0: width * 4, s1: width, life: 0.045, color: 0xffc26e, a0: 0.46 });
+    }
   if (streakPool?.mesh.visible) streakPool.update(0);
 }
 function ribbonClip(f) {
@@ -466,6 +508,7 @@ function syncEffects(dt) {
     (view.nearView ? 400 : 0) +
     120;
   drawPulses(span);
+  drawDrops();
   for (const e of world.effects) {
     if (CFG.zoom <= sceneLimit() || Math.abs(e.x - CAM_TGT.x) > span || Math.abs(e.z - CAM_TGT.z) > span)
       continue;

@@ -6,7 +6,7 @@ const kits = {
   f35: [115, 1.04, 14, 150],
   a10: [128, 0.95, 10, 225],
   mq9: [95, 0.74, 9, 0],
-  bomber: [182, 1.2, 20, 0],
+  bomber: [182, 1.2, 0, 0],
   e3: [204, 1, 0, 0],
   kc46: [220, 0.91, 0, 0],
   c130: [154, 0.85, 0, 0],
@@ -26,6 +26,13 @@ const kits = {
 }
 export function provision(u) {
   const [tank, burn, arcs, rounds] = kits[u.role] || kits.truck
+  if (u.role === 'bomber') {
+    if (!u.maxHp) u.hp *= 2
+    u.maxHp = 200
+    u.maxBombs = 16
+    u.bombs ??= u.arcs == null ? 16 : Math.min(16, u.arcs)
+    delete u.burst
+  }
   u.tank = tank
   u.burn = burn
   u.fuel ??= tank
@@ -43,8 +50,8 @@ export function provision(u) {
   ])
     u[key] = Math.max(0, Math.min(max, u[key]))
 }
-export const armed = (u) => u.maxArcs || u.maxRounds
-export const empty = (u) => armed(u) && u.arcs < 1 && u.rounds < 1
+export const armed = (u) => u.maxArcs || u.maxRounds || u.maxBombs
+export const empty = (u) => armed(u) && u.arcs < 1 && u.rounds < 1 && !(u.bombs > 0)
 export const lowAmmo = (u) =>
   (u.maxArcs && u.arcs < 0.28 * u.maxArcs) || (u.maxRounds && u.rounds < 0.25 * u.maxRounds)
 export const needFuel = (u) => u.fuel < u.tank * 0.6 || (u.role === 'kc46' && u.stock < u.capacity * 0.45)

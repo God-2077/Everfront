@@ -30,9 +30,12 @@ export function composition(kind, count, config) {
   for (const role of types[kind]) {
     const n = mix[role] ?? 0
     if (!Number.isInteger(n) || n < 0 || n > 120) return null
-    for (let i = 0; i < n; i++) group.push(role)
+    for (let i = 0; i < n; i++) group.push({ role, slot: (i + 0.5) / n })
   }
-  return group.length === count ? group : null
+  if (group.length !== count) return null
+  if (kind === 'ground') group.sort((a, b) => a.slot - b.slot)
+  else group.sort((a, b) => Number(b.role === 'bomber') - Number(a.role === 'bomber'))
+  return group.map((v) => v.role)
 }
 export function waves(w) {
   const { s } = w,

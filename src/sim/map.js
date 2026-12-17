@@ -1,4 +1,5 @@
 // Coordinates and times are fictional game units. Shared by routing, scenery and the map.
+export const outerLane = 4.8
 export const groundPace = { road: 12, cross: 7, visitor: 11 }
 export const X = 18000,
   Z = 12600
@@ -332,8 +333,8 @@ export function sector(i) {
     for (const k of [3, 4]) for (let j = 0; j < 18; j++) add(-85 + j * 10, k === 3 ? -156 : 95, k)
     for (const z of [32, 38, 44]) for (const x of [11, 17, 23, 29]) add(x, z, 0, true)
     for (const [n, x] of [-37.5, -32, -26.5, -21, -15.5].entries()) site('机堡 ' + (n + 1), x, -22)
-    site('大型机库', 4.5, -23.8)
-    site('维修机库', 17.5, -23)
+    site('大型机库', 4.5, -23.8, 'hangar')
+    site('维修机库', 17.5, -23, 'hangar')
     site('指挥塔', -7, -31)
     site('勤务中心', -24, -35)
     site('燃料站', -41, -41)
@@ -341,16 +342,16 @@ export function sector(i) {
     for (const [x, z] of [
       [-12, 35],
       [-2, -50],
-      [44, -4],
+      [48, -32],
       [-56, -16],
-      [59, 15],
+      [52, 15],
       [-12, 61],
       [30, -52],
-      [-60, 4],
-      [60, -20],
+      [-52, 2.5],
+      [60, -32],
       [-14, 50],
-      [-68, -101],
-      [68, -101],
+      [-68, -111],
+      [68, -111],
       [72, 44],
       [-72, -35],
     ])
@@ -369,8 +370,8 @@ export function sector(i) {
   if (main) {
     for (const z of [-165, 94]) for (const x of [-118, 118]) pads.push(point(x, z))
     for (const [label, z0] of [
-      ['北港', -166],
-      ['南港', 85],
+      ['北港', -169],
+      ['南港', 82],
     ]) {
       for (let n = 0; n < 10; n++) site(label + '机库 ' + (n + 1), -81 + n * 18, z0, 'hangar')
       site(label + '塔台', 97, z0, 'tower')
@@ -385,7 +386,7 @@ export function sector(i) {
         b.z + (main ? 45 + Math.floor(j / 9) * 8 : j >= 5 ? 43 : 21),
       ),
     )
-  const annex = main ? -102 : -19
+  const annex = main ? -106 : -23
   for (const [n, x] of (main ? [-35, -21, -7, 7, 21, 35] : [-21, -7, 7]).entries())
     site((main ? '北区机库 ' : '机库 ') + (n + 1), x, annex, 'hangar')
   site(main ? '北区塔台' : '指挥塔', main ? 51 : 25, annex, 'tower')

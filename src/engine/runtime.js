@@ -228,10 +228,13 @@ function snapshot() {
       height: Math.round(p.y * 10),
       kind: actor?.kind,
       mission: actor?.manual?.text,
+      actions: actor && view.chosen.has(actor.id) ? mapSim.commandsFor(actor) : [],
       resources:
         actor || p.role === 'battery'
           ? {
-              health: Math.max(0, Math.round(p.hp)),
+              health: Math.max(0, Math.round((100 * p.hp) / (p.maxHp || 100))),
+              bombs: p.bombs,
+              maxBombs: p.maxBombs,
               fuel: Math.floor(p.fuel),
               tank: p.tank,
               arcs: Math.floor(p.arcs),
@@ -513,6 +516,29 @@ async function startSandbox(canvas) {
         hitAreas
           .filter((h) => h.id.startsWith('u'))
           .map((h) => ({ id: h.id, label: !!h.rect, arrow: !!h.symbol })),
+      camera(az = view.az, el = view.el, zoom = view.zoom) {
+        Object.assign(view, { az, el, zoom });
+        return { az, el, zoom };
+      },
+      meshPose(id) {
+        const a = actors.get(id);
+        if (!a) return null;
+        const m = a.mesh,
+          boom = m.getObjectByName('boom'),
+          socket = m.getObjectByName('socket');
+        const props = [];
+        m.traverse((o) => {
+          if (o.name === 'prop') props.push(o.rotation.x);
+        });
+        return {
+          root: m.getWorldPosition(new V3()).toArray(),
+          forward: new V3(1, 0, 0).transformDirection(m.matrixWorld).toArray(),
+          tip: boom?.localToWorld(new V3(-mapSim.boom.len, 0, 0)).toArray(),
+          port: socket?.localToWorld(new V3(0, 0.0625, 0)).toArray(),
+          props,
+          bombs: bombMesh?.count || 0,
+        };
+      },
       rigPose(id) {
         const rig = actors.get(id)?.rig;
         if (!rig) return null;

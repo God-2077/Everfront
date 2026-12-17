@@ -1,6 +1,7 @@
+import { unpair, rendezvousFuel } from './docking.js'
 import { fields, layout, dist, point, nodes, clamp } from './map.js'
 import { provision, empty, lowAmmo, needFuel, depotKind } from './stores.js'
-import { move, slotPos, fly, circle, canLaunch } from './motion.js'
+import { move, slotPos, along, taxiPath, canLaunch } from './motion.js'
 import { withdrawal } from './campaign.js'
 const roles = ['fueler', 'ammo', 'maint']
 const names = { fueler: '加油', ammo: '装载弹药', maint: '机务检修', shop: '车辆检修', hangar: '入库检修' }
@@ -55,11 +56,11 @@ export function initSupport(w) {
       !u.service &&
       (!s.serviceVersion ||
         (s.serviceVersion < 2 && u.base && u.slot >= 9) ||
-        (s.serviceVersion < 3 && !u.base))
+        (s.serviceVersion < 4 && !u.base))
     )
       Object.assign(u, slotPos(u))
   }
-  s.serviceVersion = 3
+  s.serviceVersion = 4
 }
 function addJob(w, u, type) {
   if (!u.waitFor) {
@@ -69,19 +70,35 @@ function addJob(w, u, type) {
     delete u.burst
   }
 }
-function unpair(w, u) {
-  const peer = w.byId.get(u.receiver || u.refuel)
-  if (peer) {
-    delete peer.airService
-    delete peer.receiver
-    delete peer.refuel
-    delete peer.docked
+export function scramble(w, air, b, inbound) {
+  const urgent =
+    b.occupied || w.s.recall || !w.s.settings.autoFlight
+      ? []
+      : inbound.filter((r) => r.close || r.approaching)
+  for (const u of air) if (u.scramble && !urgent.length) delete u.scramble
+  if (!urgent.length) return
+  for (const u of air) {
+    if (
+      u.mode !== 'parked' ||
+      u.manual ||
+      !['ammo', 'fueler'].includes(u.waitFor) ||
+      u.service?.stage === 'work' ||
+      u.hp < 65 ||
+      !urgent.some((r) => w.capable(u, r))
+    )
+      continue
+    const scarce = b.fuel < 100 || b.ammo < 120
+    if (
+      u.fuel < u.tank * (scarce || urgent.some((r) => r.close) ? 0.33 : 0.41) ||
+      (u.arcs < 2 && u.rounds < 25) ||
+      (!u.heli && !w.operable(u.base, slotPos(u).s))
+    )
+      continue
+    dropService(w, u)
+    delete u.needHome
+    u.readyAt = w.s.t
+    u.scramble = true
   }
-  delete u.airService
-  delete u.joinFuel
-  delete u.receiver
-  delete u.refuel
-  delete u.docked
 }
 export function dropService(w, u) {
   if (u.receiver || u.refuel) unpair(w, u)
@@ -109,6 +126,10 @@ function assess(w, u) {
   if (!u.service && !u.order && !u.lift && !u.fuel && (u.staff || (u.kind === 'air' && !u.y))) {
     addJob(w, u, 'fueler')
     return
+  }
+  if (u.scramble) {
+    if (u.mode === 'parked' && w.s.bases[u.base].threat && !w.s.recall) return
+    delete u.scramble
   }
   if (u.staff || u.order || u.escort || u.lift || u.job || u.service || u.receiver || u.refuel) return
   const air = u.kind === 'air'
@@ -238,7 +259,13 @@ function planStation(w, i, b) {
     const type = u.waitFor
     if (type === 'hangar' || type === 'shop') {
       const bay = sites
-        .filter((v) => v.kind === type && v.hp > 0 && !used.has(v.id))
+        .filter(
+          (v) =>
+            v.kind === type &&
+            v.hp > 0 &&
+            !used.has(v.id) &&
+            (type !== 'hangar' || Math.abs(home(u).z - v.z) < 20),
+        )
         .sort((a, b) => dist(u, a) - dist(u, b))[0]
       if (!bay) continue
       used.add(bay.id)
@@ -249,6 +276,7 @@ function planStation(w, i, b) {
         .filter(
           (d) =>
             !d.service &&
+            !d.reloadRequested &&
             d.hp >= 50 &&
             d.fuel > d.tank * 0.15 &&
             d.role === type &&
@@ -268,11 +296,12 @@ function planStation(w, i, b) {
       addJob(w, d, 'shop')
       continue
     }
-    if ((d.capacity && d.stock < d.capacity * 0.45) || d.fuel < d.tank * 0.3) {
+    if (d.reloadRequested || (d.capacity && d.stock < d.capacity * 0.45) || d.fuel < d.tank * 0.3) {
       const p = depot(depotKind[d.role])
       if (p && !used.has(p.id)) {
         used.add(p.id)
         d.mode = 'idle'
+        delete d.reloadRequested
         d.service = { bay: p.id, type: d.role, stage: 'reload' }
         d.task = '前往仓库补充'
       }
@@ -327,9 +356,17 @@ function supply(w, d, u, dt) {
     return
   }
   if (job.stage === 'travel') {
-    const h = Math.atan2(d.z - u.z, d.x - u.x)
-    const p = point(u.x + Math.cos(h) * 3.8, u.z + Math.sin(h) * 3.8)
-    if (dist(d, u) > 5.5 && !move(d, p, 6, dt)) return
+    if (u.heli) {
+      // Connect from the perimeter. A hose may reach an inner stand, a truck may not.
+      const b = fields[u.base]
+      const z = u.base ? b.z + 24 : u.z <= 38 ? 26 : 50
+      const stop = point(u.x, z)
+      if (dist(d, stop) > 1.7 && !move(d, stop, 6, dt)) return
+    } else {
+      const h = Math.atan2(d.z - u.z, d.x - u.x)
+      const stop = point(u.x + Math.cos(h) * 3.8, u.z + Math.sin(h) * 3.8)
+      if (dist(d, u) > 5.5 && !move(d, stop, 6, dt)) return
+    }
     job.stage = u.service.stage = 'work'
   }
   const depot = w.s.sites.find((p) => p.base === d.base && p.kind === depotKind[type])
@@ -384,9 +421,25 @@ function bayWork(w, u, j, dt) {
     return
   }
   const air = u.kind === 'air',
-    entry = point(p.x, p.z + 7)
+    entry = point(p.x, air ? home(u).z - 6 : p.z + 7)
+  const traverse = (dest, speed) => {
+    if (!air) return move(u, dest, speed, dt)
+    if (!j.route)
+      j.route = taxiPath(u, [
+        [u.x, entry.z, 0, speed],
+        [dest.x, entry.z, 0, speed],
+        [dest.x, dest.z, 0, speed],
+      ])
+    u.path = j.route
+    const done = along(u, dt)
+    if (done) {
+      delete j.route
+      u.v = 0
+    }
+    return done
+  }
   if (j.stage === 'approach') {
-    if (move(u, entry, air ? 4.5 : 5, dt)) j.stage = 'enter'
+    if (traverse(entry, air ? 4.5 : 5)) j.stage = 'enter'
   } else if (j.stage === 'enter') {
     if ((p.door || 0) > 0.94 && move(u, p, 2.4, dt)) j.stage = 'work'
   } else if (j.stage === 'work') {
@@ -412,7 +465,7 @@ function bayWork(w, u, j, dt) {
     if ((p.door || 0) > 0.94 && move(u, entry, 2.6, dt)) j.stage = 'home'
   } else {
     j.text = air ? '返回停机位' : '返回停车位'
-    if (move(u, home(u), 5, dt)) {
+    if (traverse(home(u), 5)) {
       back(u)
       u.h = air ? -Math.PI / 2 : 0
       u.v = 0
@@ -453,49 +506,5 @@ export function serviceMove(w, u, dt) {
   }
   if (u.waitFor) return true
   if (u.mode !== 'flight' || (!u.refuel && !u.receiver)) return false
-  const t = w.byId.get(u.refuel || u.receiver)
-  if (
-    !t ||
-    t.dead ||
-    t.back ||
-    u.back ||
-    w.s.recall ||
-    w.s.t > (u.joinBy || t.joinBy) ||
-    u.fuel < u.tank * 0.16 ||
-    t.fuel < t.tank * 0.16
-  ) {
-    unpair(w, u)
-    return false
-  }
-  if (u.receiver) {
-    u.task = '空中加油 · 会合'
-    if (dist(u, t) < 145 || u.docked) {
-      u.docked = true
-      fly(u, circle(u, u.h, 70), 18, 16, dt)
-    } else fly(u, t, 18, 18, dt)
-  } else {
-    u.task = '等待空中加油'
-    const end = point(t.x - 9 * Math.cos(t.h), t.z - 9 * Math.sin(t.h))
-    if (dist(u, end) > 3 || t.mode !== 'flight') {
-      fly(u, end, 17, Math.min(65, 19 + dist(u, end) * 0.36), dt)
-      return true
-    }
-    fly(u, circle(end, t.h, 22), 17, t.v, dt)
-    const n = Math.min(dt * 6, u.tank - u.fuel, t.stock)
-    u.task = t.task = '空中加油中'
-    u.joinFuel ??= u.fuel
-    u.fuel += n
-    t.stock -= n
-    u.airService = t.airService = {
-      text: u.task,
-      pct: Math.round((100 * (u.fuel - u.joinFuel)) / Math.max(0.01, u.tank - u.joinFuel)),
-      eta: Math.ceil(Math.min(t.stock, u.tank - u.fuel) / 6),
-    }
-    if (t.stock < 0.01 || u.fuel >= u.tank - 0.01) {
-      t.docked = false
-      t.back = true
-      unpair(w, u)
-    }
-  }
-  return true
+  return rendezvousFuel(w, u, dt)
 }
