@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.work/
+test-results/
+playwright-report/
+*.log
+Reference/
+draft.md
