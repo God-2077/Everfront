@@ -35,6 +35,13 @@ export class AirTraffic {
       for (let j = i + 1; j < air.length; j++) {
         const b = air[j],
           v = b.u
+        if (
+          u.refuel === v.id ||
+          v.refuel === u.id ||
+          u.receiver === v.id ||
+          v.receiver === u.id
+        )
+          continue
         const dx = b.x - a.x,
           dz = b.z - a.z,
           dy = b.y - a.y

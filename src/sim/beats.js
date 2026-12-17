@@ -41,6 +41,7 @@ export function bookAction(w, u, t) {
 // independent of the camera, and is applied when the animation ends.
 export function castArc(world, u, t, power) {
   const { s } = world
+  if (u.role === 'bomber') return false
   if (!availableAction(world, u, t)) return false
   if (!spend(u, u.role === 'guard' ? 'rounds' : 'arcs')) return false
   bookAction(world, u, t)
@@ -73,6 +74,85 @@ export function castArc(world, u, t, power) {
     Object.assign(fx, { ...clip, duration, delay, type: split ? 'intercept' : 'arc', y: actor ? u.y : 1.45 })
   return true
 }
+const BOMB_G = 18
+export function castBomb(world, u, t, power) {
+  const { s } = world
+  if (!t || !t.id || u.role !== 'bomber' || t.kind === 'air') return false
+  const dest = t.center || t
+  const actor = u.kind === 'air'
+  const targetY = 0.25
+  const fall = Math.sqrt((2 * Math.max(1, u.y + 0.15 - targetY)) / BOMB_G)
+  const rd = 0.06 + world.rand() * 0.05
+  const relX = u.x + Math.cos(u.h) * (u.v || 0) * rd
+  const relZ = u.z + Math.sin(u.h) * (u.v || 0) * rd
+  let aimX = dest.x
+  let aimZ = dest.z
+  if (t.kind === 'ground' && t.v > 0 && Number.isFinite(t.h)) {
+    aimX += Math.cos(t.h) * t.v * (rd + fall)
+    aimZ += Math.sin(t.h) * t.v * (rd + fall)
+  }
+  const dx = aimX - u.x
+  const dz = aimZ - u.z
+  const along = dx * Math.cos(u.h) + dz * Math.sin(u.h)
+  const lateral = Math.abs(-dx * Math.sin(u.h) + dz * Math.cos(u.h))
+  if (!(along > 4 && lateral < Math.max(18, along * 0.55))) return false
+  if (!availableAction(world, u, t)) return false
+  if (!spend(u, 'bombs')) return false
+  bookAction(world, u, t)
+  const outcome = world.rand() < (t.kind === 'ground' ? 0.66 : 0.82) ? 'hit' : 'miss'
+  let toX = aimX
+  let toZ = aimZ
+  if (outcome !== 'hit') {
+    const hx = aimX - relX
+    const hz = aimZ - relZ
+    const hl = Math.hypot(hx, hz) || 1
+    const side = world.rand() < 0.5 ? -1 : 1
+    const off = 8 + world.rand() * 12
+    toX += (-hz / hl) * off * side
+    toZ += (hx / hl) * off * side
+  }
+  const relY = u.y + 0.15
+  const when = s.t + rd + fall
+  const from = { x: relX, y: relY, z: relZ }
+  const v = { x: (toX - relX) / fall, y: 0, z: (toZ - relZ) / fall }
+  const to = { x: toX, y: targetY, z: toZ }
+  const clip = {
+    source: u.id,
+    target: t.id,
+    when,
+    bomb: true,
+    outcome,
+    air: actor,
+    beat: '俯冲轰炸',
+    h: actor ? u.h : (u.mount ?? u.h ?? 0),
+    pitch: actor ? u.pitch || 0 : u.tilt || 0,
+    delay: rd,
+    duration: fall,
+    from,
+    v,
+    g: BOMB_G,
+    to,
+  }
+  s.clips.push(clip)
+  const fx = world.fx('bomb', u, dest)
+  if (fx)
+    Object.assign(fx, {
+      ...clip,
+      type: 'bomb',
+      duration: fall,
+      delay: rd,
+      from: { ...from },
+      v: { ...v },
+      g: BOMB_G,
+      to: { ...to },
+      missed: outcome !== 'hit',
+      x: relX,
+      y: relY,
+      z: relZ,
+      when,
+    })
+  return true
+}
 function resolveClips(world) {
   const { s } = world
   let live = 0
@@ -103,7 +183,7 @@ function resolveClips(world) {
       s.clips[live++] = clip
       continue
     }
-    if (clip.outcome === 'hit') world.damage(target, target.kind === 'air' && target.hp > 60 ? 52 : 66)
+    if (clip.outcome === 'hit') world.damage(target, clip.bomb ? (target.kind === 'ground' ? 120 : 180) : target.kind === 'air' && target.hp > 60 ? 52 : 66)
   }
   s.clips.length = live
 }

@@ -45,6 +45,7 @@ function units() {
         : mapSim.labels[u.role]);
     const air = mapSim.airborne(u);
     const lift = mapSim.carrierType(u);
+    const maxHp = u.maxHp ?? 100;
     list.push({
       id: 'u' + u.id,
       base: u.base,
@@ -55,7 +56,8 @@ function units() {
       hidden: u.mode === 'cargo',
       status: world.status(u),
       p: u,
-      hp: u.hp < 100 && !u.dead ? Math.max(0, u.hp) : undefined,
+      hp: u.hp < maxHp - 0.01 && !u.dead ? Math.max(0, Math.round((u.hp / maxHp) * 100)) : undefined,
+      maxHp,
       lost: u.dead,
       color: u.dead
         ? '#c38e78'
@@ -300,11 +302,11 @@ function enableControls(canvas) {
     if (two) {
       const curr = pair();
       zoomBy(curr.d / Math.max(1, prev.d));
-      view.az += angleWrap(curr.angle - prev.angle) / DEG;
+      view.az -= angleWrap(curr.angle - prev.angle) / DEG;
     } else if (e.buttons === 2 || e.shiftKey) {
       view.fixed = false;
-      view.az -= (x - old.x) * 0.32;
-      view.el = clamp(view.el + (y - old.y) * 0.24, view.zoom > 55 ? -55 : 6, 87);
+      view.az += (x - old.x) * 0.32;
+      view.el = clamp(view.el - (y - old.y) * 0.24, view.zoom > 55 ? -55 : 6, 87);
     } else moveMap(x - old.x, y - old.y);
   };
   canvas.onpointerup = (e) => {
@@ -866,7 +868,10 @@ function drawOrders(ctx) {
       for (const type of ['radar', 'e3', 'air', 'ground']) {
         if (!radar[type] || (radar.side !== 'all' && (radar.side === 'enemy') !== enemy)) continue;
         const color = enemy ? danger : type === 'radar' ? healthy : type === 'e3' ? amber : friendly;
-        ctx.beginPath();
+        const rings = [
+          ['air', color + '12', color + '9a', [], 1.2],
+          ['ground', color + '0a', color + '6a', [4, 4], 1],
+        ];
         for (const m of markers) {
           const u = m.actor || m.p;
           if (
@@ -875,20 +880,27 @@ function drawOrders(ctx) {
             (u.role === 'e3' ? 'e3' : u.kind) !== type
           )
             continue;
-          const rx = mapSim.coverage(u) * ENV.ppu,
-            ry = rx * angle;
-          if (!rx) continue;
+          const airR = mapSim.coverage(u, 'air');
+          const groundR = mapSim.coverage(u, 'ground');
+          if (!(airR > 0) && !(groundR > 0)) continue;
           const [x, y] = projectPixel({ x: u.x, z: u.z });
-          if (x + rx < 0 || y + ry < 0 || x - rx > innerWidth || y - ry > innerHeight) continue;
-          ctx.moveTo(x + rx, y);
-          ctx.ellipse(x, y, rx, ry, 0, 0, TAU);
+          for (const [kind, fill, stroke, dash, lineWidth] of rings) {
+            const r = kind === 'air' ? airR : groundR;
+            if (!(r > 0) || (kind === 'ground' && r === airR)) continue;
+            const rx = r * ENV.ppu,
+              ry = rx * angle;
+            if (x + rx < 0 || y + ry < 0 || x - rx > innerWidth || y - ry > innerHeight) continue;
+            ctx.beginPath();
+            ctx.moveTo(x + rx, y);
+            ctx.ellipse(x, y, rx, ry, 0, 0, TAU);
+            ctx.fillStyle = fill;
+            ctx.strokeStyle = stroke;
+            ctx.lineWidth = lineWidth;
+            ctx.setLineDash(dash);
+            ctx.fill();
+            ctx.stroke();
+          }
         }
-        ctx.fillStyle = color + '12';
-        ctx.strokeStyle = color + '9a';
-        ctx.lineWidth = 1.2;
-        ctx.setLineDash(type === 'radar' ? [] : [5, 4]);
-        ctx.fill();
-        ctx.stroke();
       }
   }
   ctx.setLineDash([5, 4]);

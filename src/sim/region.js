@@ -1,8 +1,8 @@
 import { initSupport, doors, serviceMove, progress } from './support.js'
 import { provision, consume } from './stores.js'
 import { Traffic } from './streets.js'
-import { issue, manualMove } from './orders.js'
-export { progress, issue }
+import { issue, manualMove, availableActions } from './orders.js'
+export { progress, issue, availableActions }
 import {
   sections,
   groundPace,
@@ -313,7 +313,9 @@ export class Region extends Director {
     if (!u.dead && (u.service || u.waitFor)) return progress(u).text
     if (!u.dead && u.fuel === 0) return '燃油耗尽'
     if (u.manual && !u.dead) return u.manual.text
-    if ((u.refuel || u.receiver || (u.staff && u.mode === 'idle')) && !u.dead) return u.task
+    if ((u.refuel || u.receiver) && !u.dead)
+      return u.fueling ? '空中加油中' : u.docking ? '空中加油 · 对接中' : u.task
+    if (u.staff && u.mode === 'idle' && !u.dead) return u.task
     if (u.leaving && !u.dead) return '撤离'
     if (u.reactingUntil > this.s.t && !u.dead) return u.reaction
     if (u.relief && u.kind === 'air' && !u.dead) return u.task
@@ -487,14 +489,16 @@ export class Region extends Director {
     const slots = new Set()
     for (const u of s.units) {
       if (
-        !Number.isFinite(u.fuel + u.rounds + u.arcs + u.stock) ||
+        !Number.isFinite(u.fuel + u.rounds + u.arcs + u.stock + u.bombs) ||
         u.fuel < -0.0001 ||
         u.rounds < -0.0001 ||
         u.arcs < -0.0001 ||
         u.stock < -0.0001 ||
+        u.bombs < -0.0001 ||
         u.fuel > u.tank + 0.01 ||
         u.arcs > u.maxArcs + 0.01 ||
         u.rounds > u.maxRounds + 0.01 ||
+        u.bombs > u.maxBombs + 0.01 ||
         u.stock > u.capacity + 0.01
       )
         throw Error('invalid resources ' + u.id)

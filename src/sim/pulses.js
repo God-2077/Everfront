@@ -52,20 +52,20 @@ function tickActor(world, u, dt) {
     return
   }
   const baseY = ground ? 1.38 : u.y
-  const dx = v.x - u.x,
-    dy = altitude(v) - baseY,
-    dz = v.z - u.z
+  const tx = v.x - u.x,
+    ty = altitude(v) - baseY,
+    tz = v.z - u.z
   if (!ground) {
-    const pose = Math.atan2(dy, Math.hypot(dx, dz))
+    const pose = Math.atan2(ty, Math.hypot(tx, tz))
     u.pitch = (u.pitch || 0) + clamp(pose - (u.pitch || 0), -dt * 1.9, dt * 1.9)
   }
   const pitch = ground ? u.tilt : u.pitch,
     h = ground ? u.mount : u.h
-  const x = Math.cos(h) * Math.cos(pitch),
-    y = Math.sin(pitch),
-    z = Math.sin(h) * Math.cos(pitch)
-  const facing = dx * x + dy * y + dz * z
-  const aligned = facing > 1 && facing / Math.hypot(dx, dy, dz) > 0.988
+  const px = Math.cos(h) * Math.cos(pitch),
+    py = Math.sin(pitch),
+    pz = Math.sin(h) * Math.cos(pitch)
+  const facing = tx * px + ty * py + tz * pz
+  const aligned = facing > 1 && facing / Math.hypot(tx, ty, tz) > 0.988
   clip.aligned = aligned ? clip.aligned + dt : 0
   const reach = ground ? 110 : 60
   if (clip.aligned < 0.1 || facing > reach) {
@@ -82,20 +82,50 @@ function tickActor(world, u, dt) {
     }
     const tip = ground ? (u.role === 'flak' ? 2.44 : 2.9) : 1
     const side = u.role === 'flak' ? (clip.left % 2 ? -0.58 : 0.58) : 0
+    let ax = px,
+      ay = py,
+      az = pz
+    if (ground) {
+      const speed = v.v || 0,
+        cp = Math.cos(v.pitch || 0)
+      const vx = Math.cos(v.h || 0) * cp * speed,
+        vy = Math.sin(v.pitch || 0) * speed,
+        vz = Math.sin(v.h || 0) * cp * speed
+      const s2 = 25600 - (vx * vx + vy * vy + vz * vz),
+        dot = tx * vx + ty * vy + tz * vz
+      let flight = s2 > 1e-6 ? (dot + Math.sqrt(Math.max(0, dot * dot + s2 * (tx * tx + ty * ty + tz * tz)))) / s2 : Math.hypot(tx, ty, tz) / 160
+      flight = clamp(flight, 0, reach / 160)
+      const lx = tx + vx * flight,
+        ly = ty + vy * flight,
+        lz = tz + vz * flight
+      const range = Math.hypot(lx, ly, lz) || 1,
+        err =
+          v.kind === 'air'
+            ? 0.05 + 0.0002 * Math.min(reach, range)
+            : 0.014 + 0.0001 * Math.min(reach, range)
+      const hf = Math.atan2(lz, lx) + (world.rand() * 2 - 1) * err,
+        pf = Math.atan2(ly, Math.hypot(lx, lz)) + (world.rand() * 2 - 1) * err * 0.7
+      ax = Math.cos(hf) * Math.cos(pf)
+      ay = Math.sin(pf)
+      az = Math.sin(hf) * Math.cos(pf)
+    }
     const p = {
-      x: u.x + x * tip - side * Math.sin(h),
-      y: baseY + y * tip,
-      z: u.z + z * tip + side * Math.cos(h),
-      dx: x,
-      dy: y,
-      dz: z,
+      x: u.x + px * tip - side * Math.sin(h),
+      y: baseY + py * tip,
+      z: u.z + pz * tip + side * Math.cos(h),
+      dx: ax,
+      dy: ay,
+      dz: az,
       lastX: v.x,
       lastY: altitude(v),
       lastZ: v.z,
       target: v.id,
       source: u.id,
-      life: reach / 160,
-      span: reach / 160,
+      life: (reach * 1.4) / 160,
+      span: (reach * 1.4) / 160,
+      reach,
+      fadeSpan: (reach * 0.4) / 160,
+      fade: 1,
       index: clip.left,
       score: u.role === 'guard' ? 38 : ground ? 3 : 6,
     }
@@ -112,31 +142,36 @@ function tickActor(world, u, dt) {
 // expire silently. The camera and display frame rate don't affect the result.
 function advancePulse(world, p, dt) {
   const v = world.byId.get(p.target)
-  if (!visible(v)) return false
-  // Both sprites must be sampled over the same fraction of the last tick.
+  const tracked = visible(v)
   const span = Math.min(dt, p.life)
-  const fraction = span / dt
   const step = 160 * span
-  const x = p.x - p.lastX,
-    y = p.y - p.lastY,
-    z = p.z - p.lastZ
-  const mx = step * p.dx - (v.x - p.lastX) * fraction,
-    my = step * p.dy - (altitude(v) - p.lastY) * fraction,
-    mz = step * p.dz - (v.z - p.lastZ) * fraction
-  const t = clamp(-(x * mx + y * my + z * mz) / (mx * mx + my * my + mz * mz + 1e-12), 0, 1)
-  const radius = v.kind === 'air' ? 1.65 : 1.45
-  if ((x + t * mx) ** 2 + (y + t * my) ** 2 + (z + t * mz) ** 2 <= radius * radius) {
-    world.damage(v, p.score ?? 9)
-    return false
+  if (tracked) {
+    // Both sprites must be sampled over the same fraction of the last tick.
+    const fraction = span / dt
+    const x = p.x - p.lastX,
+      y = p.y - p.lastY,
+      z = p.z - p.lastZ
+    const mx = step * p.dx - (v.x - p.lastX) * fraction,
+      my = step * p.dy - (altitude(v) - p.lastY) * fraction,
+      mz = step * p.dz - (v.z - p.lastZ) * fraction
+    const t = clamp(-(x * mx + y * my + z * mz) / (mx * mx + my * my + mz * mz + 1e-12), 0, 1)
+    const radius = v.kind === 'air' ? 1.65 : 1.45
+    if ((x + t * mx) ** 2 + (y + t * my) ** 2 + (z + t * mz) ** 2 <= radius * radius) {
+      world.damage(v, (p.score ?? 9) * (p.fade ?? 1))
+      return false
+    }
   }
   p.x += step * p.dx
   p.y += step * p.dy
   p.z += step * p.dz
-  p.lastX = v.x
-  p.lastY = altitude(v)
-  p.lastZ = v.z
+  if (tracked) {
+    p.lastX = v.x
+    p.lastY = altitude(v)
+    p.lastZ = v.z
+  }
   p.life -= dt
-  return p.life > 0 && p.y >= 0
+  if (p.fadeSpan) p.fade = p.life >= p.fadeSpan ? 1 : Math.max(0, p.life / p.fadeSpan)
+  return p.life > 0 && p.y >= 0 && (p.fade === undefined || p.fade > 0)
 }
 export function updatePulses(world, dt) {
   const pulses = world.s.pulses

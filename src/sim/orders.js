@@ -15,6 +15,27 @@ const labels = {
   supply: '补给',
   auto: '自主调度',
 }
+const airBomberActions = ['move', 'retreat', 'return', 'auto']
+const airSupportActions = ['move', 'retreat', 'return', 'auto']
+const airCombatActions = ['move', 'patrol', 'intercept', 'chase', 'retreat', 'return', 'repair', 'supply', 'auto']
+const groundCombatActions = ['move', 'patrol', 'chase', 'retreat', 'return', 'repair', 'supply', 'auto']
+const groundFlakActions = ['move', 'patrol', 'retreat', 'return', 'repair', 'supply', 'auto']
+const groundLogisticsActions = ['move', 'patrol', 'retreat', 'return', 'auto']
+const airSupportRoles = ['e3', 'kc46', 'c130', 'c17', 'uh60', 'uh1']
+const staffRoles = ['fueler', 'ammo', 'maint']
+const groundCombatRoles = ['guard', 'shield']
+export function availableActions(u) {
+  if (!u || u.dead || u.gone || u.staff || u.role === 'battery' || staffRoles.includes(u.role)) return []
+  if (u.kind === 'air') {
+    if (u.role === 'bomber') return airBomberActions
+    if (airSupportRoles.includes(u.role)) return airSupportActions
+    return airCombatActions
+  }
+  if (groundCombatRoles.includes(u.role)) return groundCombatActions
+  if (u.role === 'flak') return groundFlakActions
+  if (u.role === 'truck' || u.role === 'engineer') return groundLogisticsActions
+  return ['move', 'return', 'auto']
+}
 function clear(w, u) {
   if (!u.manual) return
   delete u.manual
@@ -40,6 +61,7 @@ export function issue(w, ids, action, p, target) {
   const group = w.s.units.filter(
     (u) =>
       selected.has(u.id) &&
+      availableActions(u).includes(action) &&
       !u.dead &&
       !u.gone &&
       !u.order &&

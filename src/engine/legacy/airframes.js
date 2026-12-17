@@ -98,6 +98,7 @@ function buildF35(color, big) {
   return {
     group: g,
     setFold(f) { for (const p of pivots) p.pv.rotation.x = -p.s * f * 1.75; },
+    port: new V3(0.34, 0.335, 0),
     tick(dt, st) { tickGear(gr, st, dt); glow.material.opacity += ((st.glow || 0) - glow.material.opacity) * Math.min(1, dt * 6); const sc = 0.5 + glow.material.opacity * 0.6; glow.scale.set(sc, sc, 1); }
   };
 }
@@ -194,7 +195,7 @@ function buildF15(color, big) {
   const gr = big ? null : gear(g, [[0.78, 0], [-0.25, 0.22], [-0.25, -0.22]], 0.22);
   const gl = glows(g, [[-1.08, 0.2, -0.13], [-1.08, 0.2, 0.13]], 0.5);
   mergeStatic(g, [gr]);
-  return jetModel(g, gr, gl, 0.4, 0.5);
+  return jetModel(g, gr, gl, 0.4, 0.5, { port: new V3(0.05, 0.36, 0) });
 }
 /* ---------- F-16C Fighting Falcon — 15 m: single engine, belly intake, bubble canopy ---------- */
 function buildF16(color, big) {
@@ -214,7 +215,7 @@ function buildF16(color, big) {
   const gr = big ? null : gear(g, [[0.5, 0], [-0.16, 0.14], [-0.16, -0.14]], 0.2);
   const gl = glows(g, [[-0.82, 0.22, 0]], 0.6);
   mergeStatic(g, [gr]);
-  return jetModel(g, gr, gl, 0.45, 0.6);
+  return jetModel(g, gr, gl, 0.45, 0.6, { port: new V3(0.12, 0.335, 0) });
 }
 /* ---------- F-22A Raptor — 18.9 m: diamond wing, canted twin fins, 2D nozzles ---------- */
 function buildF22(color, big) {
@@ -233,7 +234,7 @@ function buildF22(color, big) {
   const gr = big ? null : gear(g, [[0.7, 0], [-0.2, 0.22], [-0.2, -0.22]], 0.2);
   const gl = glows(g, [[-0.98, 0.19, -0.12], [-0.98, 0.19, 0.12]], 0.5);
   mergeStatic(g, [gr]);
-  return jetModel(g, gr, gl, 0.4, 0.55);
+  return jetModel(g, gr, gl, 0.4, 0.55, { port: new V3(0.55, 0.32, 0) });
 }
 /* ---------- A-10C Thunderbolt II — 16.3 m: straight wing, pod engines high at the back, twin fins, the GAU-8 ---------- */
 function buildA10(color, big) {
@@ -256,7 +257,7 @@ function buildA10(color, big) {
   const gr = big ? null : gear(g, [[0.5, 0.02], [0.05, 0.3], [0.05, -0.3]], 0.16);
   const gl = glows(g, [[-0.55, 0.42, -0.17], [-0.55, 0.42, 0.17]], 0.3);
   mergeStatic(g, [gr]);
-  return jetModel(g, gr, gl, 0.25, 0.25);
+  return jetModel(g, gr, gl, 0.25, 0.25, { port: new V3(0.1, 0.335, 0) });
 }
 
 /* ---------- airliner-type airframes (E-3, KC-46): fuselage, swept low wing, pods, tail ---------- */
@@ -285,7 +286,7 @@ function buildE3(color) {
   cyl(dome, 0.46, 0.46, 0.08, 20, 0x26292c, 0, 0, 0); box(dome, 0.84, 0.085, 0.06, 0xe6e8ea, 0, 0, 0);   // black rotodome, a white band across it
   const gr = gear(g, [[1.5, 0, 't'], [-0.05, 0.36, 'b4'], [-0.05, -0.36, 'b4']], 0.18);
   mergeStatic(g, [dome, gr]);
-  return jetModel(g, gr, [], 0, 0, { more(dt, st) { if (st.airborne) dome.rotation.y += dt * 0.6; } });
+  return jetModel(g, gr, [], 0, 0, { port: new V3(0, 0.57, 0), more(dt, st) { if (st.airborne) dome.rotation.y += dt * 0.6; } });
 }
 /* ---------- KC-46 Pegasus — 50.5 m 767 tanker: the flying boom under the tail (lowered for a refuelling pass) ---------- */
 const KC46_BOOM = { x: -2.32, y: 0.12, len: 1.45, down: 0.5 };   // pivot (model units), length, lowered angle (rad)
@@ -299,7 +300,7 @@ function buildKC46(color) {
   const gr = gear(g, [[1.65, 0, 't'], [-0.1, 0.42, 'b4'], [-0.1, -0.42, 'b4']], 0.18);
   mergeStatic(g, [gr, boom]);
   let ext = 0;
-  return jetModel(g, gr, [], 0, 0, { more(dt, st) { ext += ((st.hoseOut || 0) - ext) * Math.min(1, dt * 0.9); boom.rotation.z = lerp(0.12, B.down, ext); boom.scale.x = lerp(0.75, 1, ext); } });
+  return jetModel(g, gr, [], 0, 0, { port: new V3(0.2, 0.66, 0), boom, boomLen: B.len, more(dt, st) { ext += ((st.hoseOut || 0) - ext) * Math.min(1, dt * 2.6); boom.rotation.set(0, 0, lerp(0.12, B.down, ext)); boom.scale.x = lerp(0.75, 1, ext); } });
 }
 
 /* ---------- C-130J family — 29.8 m, high wing, four six-bladed turboprops, beaver-tail ramp ----------
@@ -345,11 +346,12 @@ function buildC130(v, color) {
   mergeStatic(g, dyn);
   let spin = 0, ang = 0, ext = 0, rk = 0;
   return jetModel(g, gr, [], 0, 0, {
+    port: new V3(0, 0.56, 0),
     more(dt, st) {
       spin += ((st.engineOn ? 1 : 0) - spin) * Math.min(1, dt * 0.8); ang += spin * 40 * dt; spinProps(props, spin, ang);
       rk += ((st.rampT || 0) - rk) * Math.min(1, dt * 1.2); ramp.rotation.z = lerp(-0.32, 0.29, rk);
       if (!hoses.length) return;
-      ext += ((st.hoseOut || 0) - ext) * Math.min(1, dt * 0.9);
+      ext += ((st.hoseOut || 0) - ext) * Math.min(1, dt * 2.6);
       const P = KC130_POD, L = P.len * ext;
       for (const h of hoses) { h.hose.visible = ext > 0.02; h.hose.scale.x = Math.max(L, 1e-3); h.drogue.position.set(P.x - 0.08 - L * Math.cos(P.ang), P.y - L * Math.sin(P.ang), h.s * P.z); }
     }
@@ -376,7 +378,7 @@ function buildC17(color) {
   navLights(g, [[-1.2, fy + 0.36, 0, 0xff2020]], { period: 1.2, duty: 0.15, phase: Math.random() }, 1.1);
   mergeStatic(g, [gr, ramp]);
   let rk = 0;
-  return jetModel(g, gr, [], 0, 0, { more(dt, st) { rk += ((st.rampT || 0) - rk) * Math.min(1, dt * 1.2); ramp.rotation.z = lerp(-0.3, 0.24, rk); } });
+  return jetModel(g, gr, [], 0, 0, { port: new V3(0, 0.84, 0), more(dt, st) { rk += ((st.rampT || 0) - rk) * Math.min(1, dt * 1.2); ramp.rotation.z = lerp(-0.3, 0.24, rk); } });
 }
 /* ---------- MQ-9 Reaper — 11 m, 20 m wing: bulbous nose, Y-tail, pusher propeller ---------- */
 function buildMQ9(color) {

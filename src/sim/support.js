@@ -1,8 +1,25 @@
 import { fields, layout, dist, point, nodes, clamp } from './map.js'
 import { provision, empty, lowAmmo, needFuel, depotKind } from './stores.js'
-import { move, slotPos, fly, circle, canLaunch } from './motion.js'
+import { move, slotPos, fly, circle, canLaunch, angle } from './motion.js'
 import { withdrawal } from './campaign.js'
 const roles = ['fueler', 'ammo', 'maint']
+const dockTime = 1.2
+const dockKeep = 2.2
+const dockReach = 1.4
+const dockAlign = 0.12
+const slotBack = 4
+const slotDrop = 0.9
+const clearDock = (...units) => {
+  for (const v of units) {
+    if (!v) continue
+    delete v.docking
+    delete v.docked
+    delete v.fueling
+    delete v.dockT
+    delete v.dockHp
+    delete v.dockSelfHp
+  }
+}
 const names = { fueler: '加油', ammo: '装载弹药', maint: '机务检修', shop: '车辆检修', hangar: '入库检修' }
 const facilities = (s, i) => s.sites.filter((p) => p.base === i)
 const getSite = (w, id) => w.s.sites.find((p) => p.id === id)
@@ -45,6 +62,14 @@ export function initSupport(w) {
   }
   for (const u of s.units) {
     provision(u)
+    if (!u.refuel && !u.receiver) {
+      clearDock(u)
+      delete u.airService
+      delete u.joinFuel
+      delete u.dockBlock
+      delete u.refuelAlt
+      delete u.refuelSpeed
+    }
     if (
       !u.enemy &&
       u.kind === 'ground' &&
@@ -71,17 +96,18 @@ function addJob(w, u, type) {
 }
 function unpair(w, u) {
   const peer = w.byId.get(u.receiver || u.refuel)
-  if (peer) {
-    delete peer.airService
-    delete peer.receiver
-    delete peer.refuel
-    delete peer.docked
+  for (const v of [u, peer]) {
+    if (!v) continue
+    clearDock(v)
+    delete v.airService
+    delete v.joinFuel
+    delete v.receiver
+    delete v.refuel
+    delete v.joinBy
+    delete v.dockBlock
+    delete v.refuelAlt
+    delete v.refuelSpeed
   }
-  delete u.airService
-  delete u.joinFuel
-  delete u.receiver
-  delete u.refuel
-  delete u.docked
 }
 export function dropService(w, u) {
   if (u.receiver || u.refuel) unpair(w, u)
@@ -99,7 +125,7 @@ export function dropService(w, u) {
 function assess(w, u) {
   if (u.dead || u.mode === 'waiting' || u.mode === 'cargo') return
   if (u.enemy) {
-    if (!u.leaving && !w.raidIndex.get(u.wing)?.leave && (empty(u) || u.fuel < u.tank * 0.26 || u.hp < 20)) {
+    if (!u.leaving && !w.raidIndex.get(u.wing)?.leave && (empty(u) || u.fuel < u.tank * 0.26 || u.hp < 0.2 * (u.maxHp ?? 100))) {
       delete u.manual
       withdrawal(w, u)
     }
@@ -126,7 +152,7 @@ function assess(w, u) {
       !u.needHome &&
       u.fuel < u.tank * 0.47 &&
       u.fuel > u.tank * 0.24 &&
-      u.hp >= 70 &&
+      u.hp >= 0.7 * (u.maxHp ?? 100) &&
       !empty(u) &&
       w.s.settings.autoFlight &&
       !w.s.recall
@@ -149,17 +175,23 @@ function assess(w, u) {
         u.refuel = tank.id
         tank.receiver = u.id
         u.joinBy = w.s.t + 350
+        clearDock(u, tank)
+        delete u.airService
+        delete tank.airService
+        delete u.joinFuel
+        u.task = '空中加油 · 接近'
+        tank.task = '空中加油 · 会合'
         w.log(tank.name + ' · 前往空中加油 ' + u.name, 'air')
         return
       }
     }
-    if (empty(u) || u.hp < 31 || u.fuel < u.tank * 0.26 || u.needHome) {
+    if (empty(u) || u.hp < 0.31 * (u.maxHp ?? 100) || u.fuel < u.tank * 0.26 || u.needHome) {
       delete u.manual
       u.needHome = true
       withdrawal(w, u)
     }
   }
-  if (u.manual && !u.needHome && u.fuel > u.tank * 0.14 && !empty(u) && u.hp >= 30) return
+  if (u.manual && !u.needHome && u.fuel > u.tank * 0.14 && !empty(u) && u.hp >= 0.3 * (u.maxHp ?? 100)) return
   if (!air && u.manual) {
     if (!u.needHome) u.needHome = true
     delete u.manual
@@ -179,7 +211,7 @@ function assess(w, u) {
   const type =
     u.fuel <= 0
       ? 'fueler'
-      : u.hp < 99.99
+      : u.hp < (u.maxHp ?? 100) - 0.01
         ? air
           ? u.heli
             ? 'maint'
@@ -187,7 +219,11 @@ function assess(w, u) {
           : 'shop'
         : needFuel(u) || (request && (u.fuel < u.tank - 0.1 || (u.role === 'kc46' && u.stock < u.capacity)))
           ? 'fueler'
-          : lowAmmo(u) || (request && (u.rounds < u.maxRounds || u.arcs < u.maxArcs))
+          : lowAmmo(u) ||
+              (request &&
+                (u.rounds < u.maxRounds ||
+                  u.arcs < u.maxArcs ||
+                  (u.bombs || 0) < (u.maxBombs || 0)))
             ? 'ammo'
             : null
   if (type) {
@@ -343,8 +379,9 @@ function supply(w, d, u, dt) {
   let remain, speed
   if (type === 'maint') {
     speed = 2.4
-    u.hp = Math.min(100, u.hp + rate * speed)
-    remain = 100 - u.hp
+    const maxHp = u.maxHp ?? 100
+    u.hp = Math.min(maxHp, u.hp + rate * speed)
+    remain = maxHp - u.hp
   } else if (type === 'fueler') {
     speed = 10
     const n = Math.min(u.tank - u.fuel, d.stock, rate * speed)
@@ -364,7 +401,19 @@ function supply(w, d, u, dt) {
     const k = Math.min(u.maxRounds - u.rounds, d.stock, rate * speed - n)
     u.rounds += k
     d.stock -= k
-    remain = u.maxArcs - u.arcs + u.maxRounds - u.rounds
+    const m = Math.min(
+      Math.max(0, (u.maxBombs || 0) - (u.bombs || 0)),
+      d.stock,
+      Math.max(0, rate * speed - n - k),
+    )
+    u.bombs = (u.bombs || 0) + m
+    d.stock -= m
+    remain =
+      u.maxArcs -
+      u.arcs +
+      u.maxRounds -
+      u.rounds +
+      Math.max(0, (u.maxBombs || 0) - (u.bombs || 0))
   }
   job.full ??= remain + rate * speed
   const data = { text: names[type], pct: 1 - remain / job.full, eta: remain / ((speed * depot.hp) / 100) }
@@ -390,13 +439,14 @@ function bayWork(w, u, j, dt) {
   } else if (j.stage === 'enter') {
     if ((p.door || 0) > 0.94 && move(u, p, 2.4, dt)) j.stage = 'work'
   } else if (j.stage === 'work') {
+    const maxHp = u.maxHp ?? 100
     const speed = ((air ? 1.7 : u.staff ? 3 : 2.2) * p.hp) / 100
     if (speed <= 0 || w.s.bases[u.base].occupied) {
       j.text = '等待厂房恢复'
       j.eta = null
       return
     }
-    u.hp = Math.min(100, u.hp + dt * speed)
+    u.hp = Math.min(maxHp, u.hp + dt * speed)
     if (!air) {
       const b = w.s.bases[u.base],
         n = Math.min(u.tank - u.fuel, b.fuel, dt * 9)
@@ -404,9 +454,9 @@ function bayWork(w, u, j, dt) {
       b.fuel -= n
     }
     j.text = names[j.type]
-    j.pct = (u.hp - j.start) / Math.max(1, 100 - j.start)
-    j.eta = (100 - u.hp) / speed
-    if (u.hp >= 100) j.stage = 'exit'
+    j.pct = (u.hp - j.start) / Math.max(1, maxHp - j.start)
+    j.eta = (maxHp - u.hp) / speed
+    if (u.hp >= maxHp) j.stage = 'exit'
   } else if (j.stage === 'exit') {
     j.text = '驶出厂房'
     if ((p.door || 0) > 0.94 && move(u, entry, 2.6, dt)) j.stage = 'home'
@@ -422,7 +472,7 @@ function bayWork(w, u, j, dt) {
     j.stage === 'enter' ||
     j.stage === 'exit' ||
     (j.stage === 'approach' && dist(u, p) < 15) ||
-    (j.stage === 'work' && u.hp > 95)
+    (j.stage === 'work' && u.hp > 0.95 * (u.maxHp ?? 100))
 }
 export function doors(w, dt) {
   for (const p of w.s.sites)
@@ -430,6 +480,15 @@ export function doors(w, dt) {
       p.door = clamp((p.door || 0) + (p.open ? dt : -dt) * 0.72, 0, 1)
       p.open = false
     }
+}
+function refuelTrack(u, t, dir, slot, alt, gap, along, dt) {
+  if (gap > 30) {
+    fly(u, slot, alt, Math.min(65, 19 + gap * 0.36), dt)
+    return
+  }
+  const carrot = point(slot.x + dir.x * 24, slot.z + dir.z * 24)
+  const desired = clamp(t.v - along * 0.9, Math.max(8, t.v - 14), t.v + 18)
+  fly(u, carrot, alt, desired, dt)
 }
 export function serviceMove(w, u, dt) {
   const j = u.service
@@ -462,28 +521,66 @@ export function serviceMove(w, u, dt) {
     w.s.recall ||
     w.s.t > (u.joinBy || t.joinBy) ||
     u.fuel < u.tank * 0.16 ||
-    t.fuel < t.tank * 0.16
+    t.fuel < t.tank * 0.16 ||
+    (u.refuel ? t.receiver !== u.id : t.refuel !== u.id)
   ) {
     unpair(w, u)
     return false
   }
   if (u.receiver) {
-    u.task = '空中加油 · 会合'
-    if (dist(u, t) < 145 || u.docked) {
-      u.docked = true
-      fly(u, circle(u, u.h, 70), 18, 16, dt)
-    } else fly(u, t, 18, 18, dt)
-  } else {
-    u.task = '等待空中加油'
-    const end = point(t.x - 9 * Math.cos(t.h), t.z - 9 * Math.sin(t.h))
-    if (dist(u, end) > 3 || t.mode !== 'flight') {
-      fly(u, end, 17, Math.min(65, 19 + dist(u, end) * 0.36), dt)
+    u.refuelAlt ??= clamp(u.y, 12, 45)
+    u.refuelSpeed ??= clamp(u.v || 18, 16, 24)
+    if (u.docked) u.task = '空中加油中'
+    else if (u.docking) u.task = '空中加油 · 对接中'
+    else u.task = '空中加油 · 会合'
+    fly(
+      u,
+      point(u.x + Math.cos(u.h) * 90, u.z + Math.sin(u.h) * 90),
+      u.refuelAlt,
+      u.refuelSpeed,
+      dt,
+    )
+    return true
+  }
+  const dir = { x: Math.cos(t.h), z: Math.sin(t.h) }
+  const slot = point(t.x - dir.x * slotBack, t.z - dir.z * slotBack)
+  const alt = (t.mode === 'flight' ? t.y : Math.max(12, t.y)) - slotDrop
+  const along = (u.x - slot.x) * dir.x + (u.z - slot.z) * dir.z
+  const gap = Math.hypot(u.x - slot.x, u.z - slot.z, u.y - alt)
+  const aligned = Math.abs(angle(u.h - t.h)) < dockAlign
+  if (t.mode !== 'flight') {
+    u.task = '等待加油机起飞'
+    t.task = '前往空中加油'
+    clearDock(u, t)
+    refuelTrack(u, t, dir, slot, alt, gap, along, dt)
+    return true
+  }
+  if (t.docked) {
+    if (gap > dockKeep || !aligned) {
+      clearDock(u, t)
+      u.task = '空中加油 · 接近'
+      t.task = '空中加油 · 会合'
+      refuelTrack(u, t, dir, slot, alt, gap, along, dt)
       return true
     }
-    fly(u, circle(end, t.h, 22), 17, t.v, dt)
-    const n = Math.min(dt * 6, u.tank - u.fuel, t.stock)
+    if (u.hp < (t.dockHp ?? u.hp) - 0.05 || t.hp < (t.dockSelfHp ?? t.hp) - 0.05) {
+      clearDock(u, t)
+      t.dockBlock = w.s.t + 4
+      u.task = '空中加油 · 受击脱离'
+      t.task = '受击脱离'
+      refuelTrack(u, t, dir, slot, alt, gap, along, dt)
+      return true
+    }
     u.task = t.task = '空中加油中'
+    u.docking = t.docking = false
+    u.docked = t.docked = true
+    u.fueling = t.fueling = true
+    refuelTrack(u, t, dir, slot, alt, gap, along, dt)
     u.joinFuel ??= u.fuel
+    const n =
+      u.docked && t.docked && u.fueling && t.fueling
+        ? Math.max(0, Math.min(dt * 6, u.tank - u.fuel, t.stock))
+        : 0
     u.fuel += n
     t.stock -= n
     u.airService = t.airService = {
@@ -492,10 +589,45 @@ export function serviceMove(w, u, dt) {
       eta: Math.ceil(Math.min(t.stock, u.tank - u.fuel) / 6),
     }
     if (t.stock < 0.01 || u.fuel >= u.tank - 0.01) {
-      t.docked = false
       t.back = true
+      u.task = '空中加油完成'
       unpair(w, u)
     }
+    return true
   }
+  if (t.docking) {
+    t.dockT = (t.dockT || 0) + dt
+    u.docked = t.docked = false
+    u.fueling = t.fueling = false
+    u.docking = t.docking = true
+    u.task = t.task = '空中加油 · 对接中'
+    if (gap > dockReach || !aligned) {
+      clearDock(u, t)
+      u.task = '空中加油 · 接近'
+      t.task = '空中加油 · 会合'
+    } else if (t.dockT >= dockTime) {
+      t.dockT = 0
+      t.docking = u.docking = false
+      t.docked = u.docked = true
+      t.fueling = u.fueling = true
+      t.dockHp = u.hp
+      t.dockSelfHp = t.hp
+      u.task = t.task = '空中加油中'
+      u.joinFuel ??= u.fuel
+    }
+    refuelTrack(u, t, dir, slot, alt, gap, along, dt)
+    return true
+  }
+  clearDock(u, t)
+  if (gap <= dockReach && aligned && w.s.t >= (t.dockBlock || 0)) {
+    t.docking = u.docking = true
+    t.dockT = dt
+    u.task = t.task = '空中加油 · 对接中'
+    refuelTrack(u, t, dir, slot, alt, gap, along, dt)
+    return true
+  }
+  u.task = '空中加油 · 接近'
+  t.task = '空中加油 · 会合'
+  refuelTrack(u, t, dir, slot, alt, gap, along, dt)
   return true
 }

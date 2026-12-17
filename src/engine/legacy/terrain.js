@@ -15,16 +15,13 @@ function vnoise(x, z, seed) {
 const VEG_KEEP = [];
 /* areas kept free of vegetation: runway strip, taxiway, apron, buildings, roads (rectangles [x0, z0, x1, z1]) */
 function vegBlocked(x, z) { if (regionalRoadOrField(x,z)) return true;
-  const R = BASE_LAYOUT.rwy;
-  if (x > R.x0 - 40 && x < R.x1 + 12 && (Math.abs(z - R.z) < 9 || Math.abs(z - BASE_LAYOUT.rwy2.z) < 9)) return true;   // runway strips + approach lights (both, whatever the mode)
-  if (x > -76 && x < 76 && z > -32 && z < 2) return true;                               // taxiway, apron, remote stands
-  if (x > -54 && x < 46 && z > -54 && z < -30) return true;                             // hangars, tower, buildings
-  if (x > 4 && x < 36 && z > 26 && z < 50) return true;                                  // heliport
-  if (x > -13 && x < 5 && z > 24 && z < 38) return true;                                 // fire station
-  if (roadDist(x, z) < BL.ROAD_W / 2 + 1.2) return true;                                 // roads
-  for (const [kx, kz] of VEG_KEEP) if (Math.abs(x - kx) < 2.6 && Math.abs(z - kz) < 2.6) return true;   // guns, tanks, launchers, lights
+  for (const st of BASE_SIM.strips) if (x > st.x - st.w - 40 && x < st.x + st.w + 12 && Math.abs(z - st.z) < 9) return true;
+  for (const s of BASE_SIM.slabs) if (x > s.x0 - 0.5 && x < s.x1 + 0.5 && z > s.z0 - 0.5 && z < s.z1 + 0.5) return true;
+  for (const o of BASE_SIM.obstacles) if (Math.abs(x - o.x) < o.a + 1.2 && Math.abs(z - o.z) < o.b + 1.2) return true;
+  if (roadDist(x, z) < BL.ROAD_W / 2 + 1.2) return true;
+  for (const [kx, kz] of VEG_KEEP) if (Math.abs(x - kx) < 2.6 && Math.abs(z - kz) < 2.6) return true;
   const gp = BASE_LAYOUT.gatePos, go = BASE_LAYOUT.gateOut;
-  if (gp) { const dx = x - gp.x, dz = z - gp.z, along = dx * go.x + dz * go.z, side = Math.abs(dx * go.z - dz * go.x); if (along > -6 && side < 4) return true; }
+  if (gp) { const dx = x - gp.x, dz = z - gp.z, along = dx * go.x + dz * go.z, side = Math.abs(dx * go.z - dz * go.x); if (along > -6 && side < (BASE_LAYOUT.gateSpec.half + 2)) return true; }
   return false;
 }
 /* inside the fence polygon (vegetation is sparse there: a few trees between the buildings) */

@@ -65,6 +65,8 @@ function buildActor(u, key) {
     fwd: new V3(),
     spec: AIRCRAFT_TYPES[u.role]?.spec,
     rotorAng: 0,
+    rotor: 0,
+    engineOn: false,
   };
 }
 // At map scale draw distant columns in two shared batches. The focus
@@ -170,8 +172,14 @@ function syncActors(dt) {
       a.v = u.v;
       a.gearDown = u.y < 4;
       a.glow = u.mode === 'roll' || u.mode === 'climb' ? 0.95 : u.y > 2 ? 0.36 : 0;
-      if (u.mode !== 'parked') a.rotorAng += dt * 30;
-      a.hoseOut = u.receiver && u.docked ? 1 : 0;
+      const on = !u.dead && u.mode !== 'parked';
+      a.engineOn = on;
+      a.rotor += ((on ? 1 : 0) - a.rotor) * Math.min(1, dt * 0.9);
+      if (a.rotor > 0.01) a.rotorAng += dt * 30 * a.rotor;
+      a.airborne = mapSim.airborne(u) || u.y > 0.5;
+      a.rampT = u.mode === 'loading' || u.mode === 'unloading' ? 1 : 0;
+      const rcv = u.receiver ? world.byId.get(u.receiver) : null;
+      a.hoseOut = rcv && (rcv.docking || rcv.docked) ? 1 : 0;
       a.model.tick(dt, a);
       for (const l of a.nav) l.visible = u.mode !== 'parked';
       AIRCRAFT.push(a);
@@ -193,6 +201,23 @@ function syncActors(dt) {
         a.crane.to(dt, 1.45, 1.2, 0.72 + 0.45 * Math.sin(T * 2));
       else a.crane.to(dt);
     }
+  }
+  for (const [id, a] of actors) {
+    const u = world.byId.get(id);
+    if (!u || !a.model || !u.receiver) continue;
+    const r = world.byId.get(u.receiver);
+    if (!r || !(r.docking || r.docked)) continue;
+    const ra = actors.get(r.id);
+    if (!ra || !ra.model) continue;
+    if (!a.model.boom) continue;
+    a.mesh.updateMatrixWorld(true);
+    ra.mesh.updateMatrixWorld(true);
+    const local = a.mesh.worldToLocal(ra.mesh.localToWorld((ra.model.port || new V3(0, 0.5, 0)).clone()));
+    const dir = local.sub(a.model.boom.position);
+    const len = dir.length();
+    if (len < 1e-4) continue;
+    a.model.boom.quaternion.setFromUnitVectors(new V3(-1, 0, 0), dir.multiplyScalar(1 / len));
+    a.model.boom.scale.x = clamp(len / (a.model.boomLen || 1.45), 0.25, 2.6);
   }
   for (const b of distantActors.values()) {
     b.visible = b.count > 0;
@@ -253,6 +278,30 @@ function updateDamageModels() {
 // Only the simulation decides outcomes. These short clips replay each beat
 // with the wallpaper's pooled streaks, sprites and flash lights.
 const flashes = [];
+const bombs = [];
+const bombPool = [];
+let bombProto, bombCount = 0;
+function bombNode() {
+  if (!bombProto) {
+    const b = new THREE.Group();
+    cyl(b, 0.058, 0.058, 0.36, 8, 0x2f332c, 0, 0, 0);
+    cyl(b, 0.004, 0.058, 0.14, 8, 0x3a3e35, 0, 0.25, 0);
+    cyl(b, 0.062, 0.062, 0.035, 8, 0x232720, 0, -0.15, 0);
+    box(b, 0.2, 0.13, 0.018, 0x252a23, 0, -0.215, 0);
+    box(b, 0.018, 0.13, 0.2, 0x252a23, 0, -0.215, 0);
+    b.traverse((o) => { if (o.isMesh) o.castShadow = false; });
+    bombProto = b;
+  }
+  let node = bombPool.pop();
+  if (!node) {
+    if (bombCount >= 64) return null;
+    node = bombProto.clone(true);
+    scene.add(node);
+    bombCount++;
+  }
+  node.visible = false;
+  return node;
+}
 const clipUp = new V3(0, 1, 0);
 let comets;
 const stamp = new THREE.Object3D();
@@ -333,26 +382,32 @@ function drawPulses(span) {
   const pos = new V3(),
     dir = new V3();
   for (const p of world.s.pulses) {
+    const fade = clamp(p.fade ?? 1, 0, 1);
+    if (fade <= 0.02) continue;
     if (Math.abs(p.x - CAM_TGT.x) > span || Math.abs(p.z - CAM_TGT.z) > span) continue;
     if (!streakPool) streakPool = new Tracers(scene, 768);
     pos.set(p.x, p.y, p.z);
     dir.set(p.dx, p.dy, p.dz);
-    const len = Math.min(p.score === 38 ? 2.9 : 3.6, 0.3 + ((p.span ?? 0.32) - p.life) * 135);
-    const width = clamp(1.85 / ENV.ppu, 0.043, 0.104);
+    const len =
+      Math.min(p.score === 38 ? 2.9 : 3.6, 0.3 + ((p.span ?? 0.32) - p.life) * 135) * (0.6 + 0.4 * fade);
+    const width = clamp(1.85 / ENV.ppu, 0.043, 0.104) * (0.45 + 0.55 * fade);
     const warm = p.score === 3 || p.score === 38;
-    streakPool.spawn(pos, dir, { life: 0.32, len, w: width * 0.64, color: warm ? 0xff7432 : 0xffa24c });
+    const tail = streakPool.spawn(pos, dir, { life: 0.32, len, w: width * 0.64, color: warm ? 0xff7432 : 0xffa24c });
     const head = streakPool.spawn(pos, dir, {
       life: 0.32,
       len: len * 0.43,
       w: width,
       color: warm ? 0xffcd72 : 0xfff5bf,
     });
+    tail.col.multiplyScalar(fade);
+    streakPool.mesh.setColorAt((streakPool.next + streakPool.n - 2) % streakPool.n, tail.col);
     streakPool.mesh.setColorAt(
       (streakPool.next + streakPool.n - 1) % streakPool.n,
-      head.col.multiplyScalar(2.35),
+      head.col.multiplyScalar(2.35 * fade),
     );
-    if (p.index % 3 === 0)
-      FX.flash.spawn(pos, { s0: width * 4, s1: width, life: 0.045, color: 0xffc26e, a0: 0.46 });
+    streakPool.mesh.instanceColor.needsUpdate = true;
+    if (p.index % 3 === 0 && fade >= 0.5)
+      FX.flash.spawn(pos, { s0: width * 4, s1: width, life: 0.045, color: 0xffc26e, a0: 0.46 * fade });
   }
   if (streakPool?.mesh.visible) streakPool.update(0);
 }
@@ -494,6 +549,37 @@ function syncEffects(dt) {
     } else if (e.type === 'spark') {
       FX.flash.spawn(start, { life: 0.15, s0: 1.4, s1: 0.28, color: 0xff9e46 });
       embers(start, 3);
+    } else if (e.type === 'bomb') {
+      if (bombs.length >= 48) continue;
+      const to = e.to ? new V3(e.to.x, Math.max(0, e.to.y || 0), e.to.z) : start.clone();
+      const g = e.g || 18;
+      const duration = Math.max(0.2, e.duration || 0.9);
+      let from = start.clone();
+      let v0;
+      if (e.from && e.v) {
+        from = new V3(e.from.x, e.from.y, e.from.z);
+        v0 = new V3(e.v.x, e.v.y || 0, e.v.z);
+      } else {
+        v0 = new V3(
+          (to.x - from.x) / duration,
+          (to.y - from.y + 0.5 * g * duration * duration) / duration,
+          (to.z - from.z) / duration,
+        );
+      }
+      const node = bombNode();
+      if (!node) continue;
+      bombs.push({
+        from,
+        v0,
+        g,
+        to,
+        age: 0,
+        delay: Math.max(0, e.delay || 0),
+        duration,
+        missed: e.missed ?? e.outcome === 'miss',
+        node,
+        trail: 0,
+      });
     } else if (e.type === 'arc' || e.type === 'intercept') {
       if (flashes.length >= 64) continue;
       const end = new V3().copy(e.to);
@@ -537,6 +623,52 @@ function syncEffects(dt) {
       flashes.splice(j, 1);
     }
   }
+  for (let j = bombs.length - 1; j >= 0; j--) {
+    const b = bombs[j];
+    b.age += dt;
+    if (b.age < b.delay) continue;
+    const t = b.age - b.delay;
+    if (t >= b.duration) {
+      const p = b.to;
+      explosion(p, b.missed ? 0.6 : 1.45);
+      embers(p, b.missed ? 5 : 10);
+      FX.smoke.spawn(p, {
+        smoke: true,
+        life: 1.8,
+        s0: 1.1,
+        s1: 2.8,
+        a0: 0.45,
+        color: 0x555351,
+        v: new V3(0, 0.7, 0),
+      });
+      b.node.visible = false;
+      bombPool.push(b.node);
+      bombs.splice(j, 1);
+      continue;
+    }
+    const p = new V3(
+      b.from.x + b.v0.x * t,
+      b.from.y + b.v0.y * t - 0.5 * b.g * t * t,
+      b.from.z + b.v0.z * t,
+    );
+    const vel = new V3(b.v0.x, b.v0.y - b.g * t, b.v0.z);
+    b.node.position.copy(p);
+    if (vel.lengthSq() > 1e-8) b.node.quaternion.setFromUnitVectors(clipUp, vel.normalize());
+    b.node.visible = true;
+    b.trail += dt;
+    if (b.trail >= 0.05 && t > 0.08) {
+      b.trail = 0;
+      FX.smoke.spawn(p, {
+        smoke: true,
+        life: 0.55,
+        s0: 0.07,
+        s1: 0.42,
+        a0: 0.1,
+        color: 0xcfd3d6,
+        v: new V3(0, 0.35, 0),
+      });
+    }
+  }
   if (comets) {
     comets.visible = comets.count > 0;
     if (comets.visible) comets.instanceMatrix.needsUpdate = true;
@@ -549,7 +681,7 @@ function syncEffects(dt) {
     }
     if (
       (p.mode === 'wreck' ||
-        (p.hp < 100 && (p.strip != null || p.kind === 'battery' || p.kind === 'radar'))) &&
+        (p.hp < (p.maxHp ?? 100) && (p.strip != null || p.kind === 'battery' || p.kind === 'radar'))) &&
       Math.random() < dt * 2
     ) {
       FX.smoke.spawn(new V3(p.x, 1, p.z), {

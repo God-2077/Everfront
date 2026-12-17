@@ -6,7 +6,7 @@ const kits = {
   f35: [115, 1.04, 14, 150],
   a10: [128, 0.95, 10, 225],
   mq9: [95, 0.74, 9, 0],
-  bomber: [182, 1.2, 20, 0],
+  bomber: [240, 1.15, 0, 0],
   e3: [204, 1, 0, 0],
   kc46: [220, 0.91, 0, 0],
   c130: [154, 0.85, 0, 0],
@@ -24,32 +24,48 @@ const kits = {
   ammo: [90, 0.9, 0, 0],
   maint: [92, 0.85, 0, 0],
 }
+const bombKits = { bomber: 12 }
 export function provision(u) {
   const [tank, burn, arcs, rounds] = kits[u.role] || kits.truck
   u.tank = tank
   u.burn = burn
   u.fuel ??= tank
-  u.maxArcs = arcs
+  const bombs = bombKits[u.role] || 0
+  const legacy = bombs && u.maxBombs === undefined && (u.maxArcs || u.arcs !== undefined) ? Math.max(0, Math.min(bombs, u.arcs ?? bombs)) : undefined
+  u.maxArcs = bombs ? 0 : arcs
+  u.arcs = bombs ? 0 : (u.arcs ?? arcs)
   u.maxRounds = rounds
-  u.arcs ??= arcs
   u.rounds ??= rounds
+  u.maxBombs = bombs
+  u.bombs = Math.max(0, Math.min(bombs, u.bombs ?? legacy ?? bombs))
   u.capacity = u.role === 'kc46' ? 330 : u.role === 'fueler' ? 380 : u.role === 'ammo' ? 600 : 0
   u.stock ??= u.capacity
+  const guardHp = u.role === 'bomber' ? 280 : 100
+  if (u.maxHp === undefined) {
+    const old = u.hp ?? guardHp
+    u.maxHp = guardHp
+    u.hp = (old * guardHp) / 100
+  }
+  u.maxHp = guardHp
+  u.hp = Math.max(0, Math.min(u.maxHp, u.hp))
   for (const [key, max] of [
     ['fuel', tank],
-    ['arcs', arcs],
+    ['arcs', u.maxArcs],
     ['rounds', rounds],
+    ['bombs', bombs],
     ['stock', u.capacity],
   ])
     u[key] = Math.max(0, Math.min(max, u[key]))
 }
-export const armed = (u) => u.maxArcs || u.maxRounds
-export const empty = (u) => armed(u) && u.arcs < 1 && u.rounds < 1
+export const armed = (u) => u.maxArcs || u.maxRounds || u.maxBombs
+export const empty = (u) => armed(u) && u.arcs < 1 && u.rounds < 1 && (u.bombs || 0) < 1
 export const lowAmmo = (u) =>
-  (u.maxArcs && u.arcs < 0.28 * u.maxArcs) || (u.maxRounds && u.rounds < 0.25 * u.maxRounds)
+  (u.maxArcs && u.arcs < 0.28 * u.maxArcs) ||
+  (u.maxRounds && u.rounds < 0.25 * u.maxRounds) ||
+  (u.maxBombs && (u.bombs || 0) < 0.28 * u.maxBombs)
 export const needFuel = (u) => u.fuel < u.tank * 0.6 || (u.role === 'kc46' && u.stock < u.capacity * 0.45)
 export const outOfService = (u) =>
-  u.service || u.waitFor || u.needHome || u.receiver || u.refuel || u.fuel <= 0 || empty(u) || u.hp < 32
+  u.service || u.waitFor || u.needHome || u.receiver || u.refuel || u.fuel <= 0 || empty(u) || u.hp < (u.maxHp ?? 100) * 0.32
 export const depotKind = { ammo: 'store', fueler: 'fuel', maint: 'shop' }
 export function spend(u, key) {
   if (u[key] === undefined) provision(u)

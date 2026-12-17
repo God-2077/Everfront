@@ -63,27 +63,31 @@ export function border(world, kind, base, choice) {
 }
 export function castRole(i, size) {
   if (i === size - 1 && size >= 7) return 'e3'
-  return ['f16', 'f35', 'a10', 'bomber', 'f15', 'f22', 'a10', 'f35'][i % 8]
+  return ['f16', 'bomber', 'f35', 'bomber', 'a10', 'f15', 'f22', 'a10'][i % 8]
 }
-export function coverage(u) {
+export function coverage(u, kind = 'air') {
   if (u.dead || u.gone || u.mode === 'waiting' || u.mode === 'cargo') return 0
-  if (u.kind === 'radar') return u.hp === 100 ? 4300 : u.hp > 0 ? 1450 : 0
-  if (u.kind === 'ground') return 240
-  if (u.mode === 'flight' || u.mode === 'inbound') return u.role === 'e3' ? 6100 : 1780
+  const ground = kind === 'ground'
+  if (u.kind === 'radar') return u.hp === 100 ? (ground ? 1100 : 4300) : u.hp > 0 ? (ground ? 480 : 1450) : 0
+  if (u.kind === 'ground') return ground ? 110 : 240
+  if (u.mode === 'flight' || u.mode === 'inbound') return u.role === 'e3' ? (ground ? 1300 : 6100) : ground ? 520 : 1780
   return 0
 }
 export function reportSource(world, group) {
   const active = group.filter((u) => u.mode !== 'waiting' && !u.gone && !u.dead)
-  const visibleTo = (p, radius) =>
-    active.some((a) => Math.abs(p.x - a.x) < radius && Math.abs(p.z - a.z) < radius && dist(a, p) < radius)
+  const visibleTo = (p) =>
+    active.some((a) => {
+      const radius = coverage(p, a.kind === 'ground' ? 'ground' : 'air')
+      return Math.abs(p.x - a.x) < radius && Math.abs(p.z - a.z) < radius && dist(a, p) < radius
+    })
   for (const b of world.s.sites)
-    if (b.kind === 'radar' && b.hp > 0 && visibleTo(b, coverage(b)))
+    if (b.kind === 'radar' && b.hp > 0 && visibleTo(b))
       return fields[b.base].name + (b.hp === 100 ? '雷达站' : '受损雷达站')
   for (const u of world.s.units) {
     if (u.enemy || u.dead || u.gone || ['waiting', 'cargo'].includes(u.mode)) continue
     if (u.kind === 'ground') {
-      if (visibleTo(u, coverage(u))) return u.name
-    } else if ((u.mode === 'flight' || u.mode === 'inbound') && visibleTo(u, coverage(u)))
+      if (visibleTo(u)) return u.name
+    } else if ((u.mode === 'flight' || u.mode === 'inbound') && visibleTo(u))
       return u.name + (u.role === 'e3' ? ' 预警机' : ' 巡逻队')
   }
   return null
@@ -137,6 +141,7 @@ export function choreograph(world, r, group, allies) {
       !far ||
       u.mode !== 'flight' ||
       u.role === 'e3' ||
+      u.bomberEscort ||
       u.skirmished ||
       (r.goal && dist(front, r.goal) < 420)
     )
@@ -145,5 +150,22 @@ export function choreograph(world, r, group, allies) {
     const guide = leaders.get(key)
     if (!guide) leaders.set(key, u)
     else u.guide = guide.id
+  }
+  const leaderIds = new Set([...leaders.values()].map((v) => v.id))
+  for (const u of group) {
+    if (!u.bomberEscort || u.kind !== 'air' || u.manual || u.leaving || u.skirmished || u.mode !== 'flight' || leaderIds.has(u.id)) continue
+    const key = r.split && !u.joined ? u.rank % Math.max(2, r.groups || 1) : 0
+    const bomber = group.find(
+      (b) =>
+        b !== u &&
+        b.role === 'bomber' &&
+        b.kind === 'air' &&
+        !b.dead &&
+        !b.manual &&
+        !b.leaving &&
+        b.mode === 'flight' &&
+        (r.split && !b.joined ? b.rank % Math.max(2, r.groups || 1) : 0) === key,
+    )
+    if (bomber) u.guide = bomber.id
   }
 }

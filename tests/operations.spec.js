@@ -134,12 +134,12 @@ test('player commands move either side in batches and release to AI', () => {
     issue(
       w,
       visitors.map((u) => u.id),
-      'patrol',
+      'move',
       point(-10000, 1200),
     ),
   ).toBe(5)
   run(w, 1)
-  expect(visitors.every((u) => u.manual?.action === 'patrol')).toBeTruthy()
+  expect(visitors.every((u) => u.manual?.action === 'move')).toBeTruthy()
   expect(issue(w, [1], 'intercept', null, visitors[0].id)).toBe(0)
   expect(issue(w, [1, 2], 'intercept', null, visitors[0].id)).toBe(2)
   run(w, 1)

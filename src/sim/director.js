@@ -36,7 +36,7 @@ import {
   responseName,
 } from './formations.js'
 import { animatePass, beginBurst } from './pulses.js'
-import { castArc, cueMount, passTraffic, beginActions, availableAction, bookAction } from './beats.js'
+import { castArc, castBomb, cueMount, passTraffic, beginActions, availableAction, bookAction } from './beats.js'
 import { carrierType } from './airlift.js'
 import { border, castRole, choreograph, reportSource, profile, sides } from './theater.js'
 import { waves, updateControl, highPatrol, levelsOfPressure, composition, space } from './campaign.js'
@@ -310,6 +310,21 @@ export class Director extends Logistics {
       cars = composition('ground', ground, config)
     if (!airplanes || !cars) return false
     const id = ++s.seq
+    const split = config?.formation === 'split' || (config?.formation !== 'one' && air >= 12)
+    const groups =
+      config?.formation === 'one' ? 1 : Math.max(config?.formation === 'split' ? 2 : 1, Math.ceil(air / 24))
+    const escorts = new Set()
+    const bomberRanks = airplanes.flatMap((role, i) => (role === 'bomber' ? [i] : []))
+    if (bomberRanks.length) {
+      const need = Math.min(4, Math.max(2, Math.ceil(bomberRanks.length / 2)))
+      const escortPool = ['f16', 'f15', 'f22', 'f35', 'a10']
+      for (let i = 0; i < air && escorts.size < need; i++) {
+        if (!escortPool.includes(airplanes[i]) || (split && i % 2 === 0)) continue
+        escorts.add(i)
+      }
+      for (let i = 0; i < air && escorts.size < need; i++)
+        if (escortPool.includes(airplanes[i]) && (!split || i % 2 === 1)) escorts.add(i)
+    }
     const r = {
       id,
       kind,
@@ -322,11 +337,8 @@ export class Director extends Logistics {
       formation: config?.formation || 'auto',
       escort: kind === 'mixed' && !!config?.escort,
       intensity: config?.intensity || 0,
-      groups:
-        config?.formation === 'one'
-          ? 1
-          : Math.max(config?.formation === 'split' ? 2 : 1, Math.ceil(air / 24)),
-      split: config?.formation === 'split' || (config?.formation !== 'one' && air >= 12),
+      groups,
+      split,
       start: s.t,
       until:
         s.t +
@@ -372,6 +384,7 @@ export class Director extends Logistics {
         task: '入境',
         group: rank % 2 === 1 ? '协同' : '领队',
         crossCountry: !isAir && !!offroad,
+        bomberEscort: isAir && escorts.has(rank),
       })
       if (isAir || offroad) {
         const spread = (rank - ((isAir ? air : ground) - 1) * 0.5) * (isAir ? 6 : 5)
@@ -530,6 +543,7 @@ export class Director extends Logistics {
       s.units.filter((u) => !u.enemy && !u.dead && u.mode !== 'waiting' && u.mode !== 'cargo')
     const nearFoes = board ? neighborhoods(foe) : () => foe
     const stations = s.sites.filter((v) => v.hp && v.base === r.target)
+    const squadBombers = foe.filter((v) => v.role === 'bomber')
     passTraffic(this, r, foe)
     const wing = allies.filter((u) => u.contact === r.id || (u.manual && u.mode === 'flight' && !u.back))
     const crew = allies.filter((u) => u.kind === 'ground')
@@ -539,6 +553,12 @@ export class Director extends Logistics {
         return false
       const gap = dist(u, t.center || t)
       if (gap > profile(u).reach || !availableAction(this, u, t)) return false
+      if (u.role === 'bomber') {
+        if (!u.bombs) return false
+        if (!castBomb(this, u, t, power)) return false
+        u.cool = s.t + 5 + this.rand() * 3
+        return true
+      }
       if (
         gap <= 57 &&
         u.rounds > 0 &&
@@ -617,12 +637,14 @@ export class Director extends Logistics {
               nearby.filter((g) => !g.dead && (g.order || g.escort || g.lift || g.id === r.victim)),
               u,
             )
+      const guardPlane = u.bomberEscort ? next(squadBombers, u) : null
       const flyer = next(
         nearby.filter(
           (a) =>
             !a.dead &&
             a.mode === 'flight' &&
             availableAction(this, u, a) &&
+            (!u.bomberEscort || (guardPlane && dist(a, guardPlane) < 700)) &&
             (a.manual || u.manual || a.contact === r.id || a.id === r.victim || u.kind === 'ground'),
         ),
         u,
@@ -651,13 +673,31 @@ export class Director extends Logistics {
       }
       const choose =
         flyer &&
-        u.role !== 'bomber' &&
-        dist(flyer, u) < profile(u).reach &&
-        (u.rank % 2 || r.objective === 'patrol')
+        (u.bomberEscort
+          ? dist(flyer, u) < profile(u).reach
+          : u.role !== 'bomber' &&
+            dist(flyer, u) < profile(u).reach &&
+            (u.rank % 2 || r.objective === 'patrol'))
       const focus = r.mission && r.mission !== 'auto'
       const ordered = u.manual?.target && this.byId.get(u.manual.target)
+      const bomberTarget =
+        u.role === 'bomber'
+          ? (ordered && ordered.kind !== 'air' ? ordered : null) ||
+            (r.objective === 'road' && road && s.health[road.i] && dist(u, road.center) < profile(u).reach
+              ? road
+              : null) ||
+            (site &&
+            dist(u, site) < profile(u).reach &&
+            (!goal || dist(u, goal) >= profile(u).reach || this.rand() < 0.5)
+              ? site
+              : goal && dist(u, goal) < profile(u).reach
+                ? goal
+                : null)
+          : null
       const target =
-        ordered ||
+        u.role === 'bomber'
+          ? bomberTarget
+          : ordered ||
         (choose
           ? flyer
           : r.objective === 'road' && road && s.health[road.i] && dist(u, road.center) < profile(u).reach
@@ -679,13 +719,21 @@ export class Director extends Logistics {
                       : site)
       if (u.kind === 'air' && r.phase === '协同袭扰') {
         const objective =
-          r.objective === 'column' && victim && dist(victim, u) < 850
-            ? victim
-            : r.objective === 'road' && road && s.health[road.i] && dist(u, road.center) < 2200
-              ? road.center
-              : target && dist(target.center || target, u) < 400
-                ? target.center || target
-                : nearBase
+          u.role === 'bomber'
+            ? r.objective === 'column' && victim && victim.kind !== 'air' && dist(victim, u) < 850
+              ? victim
+              : r.objective === 'road' && road && s.health[road.i] && dist(u, road.center) < 2200
+                ? road.center
+                : target && target.kind !== 'air' && dist(target.center || target, u) < 400
+                  ? target.center || target
+                  : nearBase
+            : r.objective === 'column' && victim && dist(victim, u) < 850
+              ? victim
+              : r.objective === 'road' && road && s.health[road.i] && dist(u, road.center) < 2200
+                ? road.center
+                : target && dist(target.center || target, u) < 400
+                  ? target.center || target
+                  : nearBase
         u.goal = point(objective.x, objective.z)
       }
       if (clash(u, target, 0.57) && target === road) u.task = '道路袭扰'
@@ -866,6 +914,35 @@ export class Director extends Logistics {
       return
     }
     if (animatePass(this, u, dt)) return
+    if (u.bomberEscort) {
+      const guard = next(
+        s.units.filter((v) => v.enemy && !v.dead && v.wing === r.id && v.role === 'bomber' && v.mode === 'flight'),
+        u,
+      )
+      if (guard) {
+        const threat = next(
+          s.units.filter(
+            (v) =>
+              !v.enemy &&
+              !v.dead &&
+              v.kind === 'air' &&
+              v.mode === 'flight' &&
+              dist(v, guard) < 420 &&
+              dist(v, u) < 620,
+          ),
+          u,
+        )
+        if (threat) {
+          u.task = '护航拦截'
+          if (dist(u, threat) < 55) fly(u, circle(threat, s.t * 0.5 + u.rank, 14), height(u), 16, dt)
+          else fly(u, threat, height(u), Math.min(airPace.group, (threat.v || 0) + 16), dt)
+          return
+        }
+        u.task = '轰炸机护航'
+        followWing(u, guard, dt)
+        return
+      }
+    }
     const convoy = r.escort && u.role !== 'e3' && u.rank % 3 === 0 && this.byId.get(r.column)
     if (convoy && !convoy.dead && !u.skirmished) {
       u.task = '随队护航'
@@ -896,10 +973,10 @@ export class Director extends Logistics {
     else if (r.phase === '协同袭扰') {
       p = circle(u.goal || field, k, 22 + u.rank * 4)
       const ally = this.leaders.get(r.id)
-      if (u.rank % 2 === 1 && ally && ally !== u && dist(u, ally) > 68) {
+      if (u.role !== 'bomber' && u.rank % 2 === 1 && ally && ally !== u && dist(u, ally) > 68) {
         p = ally
         u.task = '编队支援'
-      } else if (r.objective === 'patrol' || u.rank % 2) {
+      } else if (u.role !== 'bomber' && (r.objective === 'patrol' || u.rank % 2)) {
         const other = this.opponents.get(r.id)
         if (other && !other.dead && dist(other, u) < 92) {
           const phase = (Math.floor(s.t / 3) + u.rank) % 4

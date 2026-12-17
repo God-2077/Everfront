@@ -381,6 +381,14 @@ function Resources({ u }: { u: World['list'][number] }) {
             </b>
           </span>
         )}
+        {a.maxBombs > 0 && (
+          <span>
+            炸弹{' '}
+            <b>
+              {a.bombs}/{a.maxBombs}
+            </b>
+          </span>
+        )}
         {a.maxArcs > 0 && (
           <span>
             导弹{' '}
@@ -489,7 +497,9 @@ const actions = [
   ['auto', '自主', RotateCcw],
 ] as const
 function Commands({ w }: { w: World }) {
-  const u = w.list.find((m) => m.id === w.chosen[0])
+  const chosen = w.chosen.map((id) => w.list.find((m) => m.id === id)).flatMap((m) => (m ? [m] : []))
+  const u = chosen[0]
+  const available = actions.filter(([id]) => chosen.some((m) => m.actions?.includes(id)))
   const ask = w.pending === 'move' || w.pending === 'patrol'
   return (
     <div className="commands panel">
@@ -513,14 +523,18 @@ function Commands({ w }: { w: World }) {
       {u && (
         <>
           <Resources u={u} />
-          <div className="orderGrid">
-            {actions.map(([id, label, Icon]) => (
-              <button key={id} aria-pressed={w.pending === id} onClick={cmd('direct', id)}>
-                <Icon size={16} />
-                {id === 'return' && w.mode === 'ground' ? '回场' : label}
-              </button>
-            ))}
-          </div>
+          {available.length ? (
+            <div className="orderGrid">
+              {available.map(([id, label, Icon]) => (
+                <button key={id} aria-pressed={w.pending === id} onClick={cmd('direct', id)}>
+                  <Icon size={16} />
+                  {id === 'return' && w.mode === 'ground' ? '回场' : label}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <p className="hint">该单位由保障调度管理，暂无手动指令</p>
+          )}
         </>
       )}
       <div className="instruction">

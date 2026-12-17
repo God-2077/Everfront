@@ -40,11 +40,12 @@ function furnish() {
     }
   }
   for (const [x, z, h] of [
-    [-24, -32, 1.8],
-    [-24, -38, 1.8],
-    [4, -34, 2.6],
-    [30, -32.5, 1.8],
+    [-24, -37.5, 1.8],
+    [4, -38, 2.2],
+    [30, -38, 1.8],
     [-4, 32, 2],
+    [56, 34, 2.2],
+    [56, 48, 2.2],
   ]) {
     for (let j = 0; j < 2; j++) {
       box(detail, 0.72, 0.38, 0.81, 0xb2b5af, x + j - 1, h + 0.27, z + 0.55);
@@ -53,22 +54,16 @@ function furnish() {
     for (let j = 0; j < 4; j++)
       box(detail, 0.16, 0.12, 1.25, 0x3b4e55, x + 0.5 + 0.26 * j, h + 0.17, z - 0.38);
   }
-  // The engineering team departs through the open southern door.
-  box(detail, 3.8, 0.04, 5, 0x686969, -50, 0, -31);
-  box(detail, 3.6, 2.2, 0.16, 0xb3b4a4, -50, 1.1, -33.2);
-  for (const x of [-51.75, -48.25]) box(detail, 0.18, 2.2, 3.8, 0xadb3a6, x, 1.1, -31.4);
-  box(detail, 3.92, 0.16, 4.1, metal, -50, 2.24, -31.4);
-  box(detail, 3.6, 0.24, 0.16, yellow, -50, 2.05, -29.5);
-  for (const [x, z] of BL.fuel) {
+  for (const { x, z } of BL.fuel) {
     cyl(detail, 1.86, 1.86, 0.18, 16, 0xb45938, x, 1.65, z);
     cyl(detail, 0.45, 0.45, 0.15, 10, metal, x, 2.2, z);
     for (let i = 0; i < 9; i++) box(detail, 0.36, 0.035, 0.1, metal, x, 0.15 + i * 0.235, z + 1.87);
     for (const dx of [-0.18, 0.18]) box(detail, 0.045, 2.4, 0.05, metal, x + dx, 1.2, z + 1.88);
   }
   // Paint concrete expansion joints, safety stripes, edge boxes and signs.
-  for (let x = -65; x <= 65; x += 5)
-    box(detail, 0.026, 0.003, 13, 0x7e7e72, x, 0.041, -9.7).castShadow = false;
-  for (const z of [-5, -13.5, -18]) box(detail, 129, 0.002, 0.035, 0x7e7e72, 0, 0.041, z).castShadow = false;
+  for (let x = -41; x <= 41; x += 5)
+    box(detail, 0.026, 0.003, 26, 0x7e7e72, x, 0.037, -16.5).castShadow = false;
+  for (const z of [-6.5, -10.5, -14.5, -18.5, -22.5, -26.5]) box(detail, 88, 0.002, 0.035, 0x7e7e72, 0, 0.037, z).castShadow = false;
   for (const s of PARKING.shelters) {
     for (let i = 0; i < 9; i++)
       box(
@@ -79,7 +74,7 @@ function furnish() {
         i % 2 ? 0x4c4b44 : yellow,
         s.x - 1.68 + i * 0.42,
         0.05,
-        -18.6,
+        s.z + 3.4,
       ).castShadow = false;
   }
   for (const s of [...PARKING.stands, ...PARKING.remote]) {
@@ -99,7 +94,7 @@ function furnish() {
       box(detail, 0.78, 0.32, 0.26, yellow, x + 0.18, 0.28, z);
     }
   }
-  for (const x of [-58, 54]) {
+  for (const x of [-70, 70]) {
     const z = 14.5;
     cyl(detail, 0.045, 0.07, 2.7, 6, white, x, 1.35, z);
     const sock = new THREE.Group();
@@ -118,21 +113,6 @@ function furnish() {
       ).rotation.z = -Math.PI / 2;
     socks.push(sock);
     detail.add(sock);
-  }
-  for (const [x, z] of [
-    [-57, -30],
-    [48, -31],
-    [38, 36],
-  ]) {
-    box(detail, 8, 0.036, 5, 0x777971, x, 0, z);
-    for (let i = 0; i < 4; i++) {
-      const dz = z + (i % 2 ? 1 : -1),
-        dx = x + (i > 1 ? 1.9 : -1.9);
-      const c = [0x914831, 0x77784d, 0x576875, 0x915631][i];
-      box(detail, 3.5, 1.1, 1.4, c, dx, 0.55, dz);
-      for (let k = -7; k < 8; k++) box(detail, 0.065, 1.08, 1.48, c, dx + k * 0.22, 0.54, dz);
-      box(detail, 0.05, 0.96, 1.21, metal, dx - 1.77, 0.54, dz);
-    }
   }
   mergeStatic(detail, socks);
   scene.add(detail);
@@ -287,25 +267,27 @@ const routeSegments = mapSim.roads.flatMap((r) =>
       dx,
       dz,
       inv: 1 / (dx * dx + dz * dz),
-      x0: Math.min(p.x, q.x) - 4,
-      x1: Math.max(p.x, q.x) + 4,
-      z0: Math.min(p.z, q.z) - 4,
-      z1: Math.max(p.z, q.z) + 4,
+      s0: j ? r.lengths[j - 1] : 0,
+      outside: r.b >= mapSim.fields.length,
+      x0: Math.min(p.x, q.x) - 8,
+      x1: Math.max(p.x, q.x) + 8,
+      z0: Math.min(p.z, q.z) - 8,
+      z1: Math.max(p.z, q.z) + 8,
     };
   }),
 );
 function regionalRoadOrField(x, z) {
   if (inLake(x, z)) return true;
-  if (x > -80 && x < -16 && z > 40 && z < 72) return true;
-  if (Math.abs(x) < 170 && z < 135 && z > -181 && (Math.abs(x) > 74 || z < -58 || z > 58)) return true;
+  if (Math.abs(x) < 178 && z < 144 && z > -188) return true;
+  if (x > -144 && x < -116 && z > 136 && z < 190) return true;
   for (let i = 1; i < mapSim.fields.length; i++) {
     const b = mapSim.fields[i];
-    if (x > b.x - 56 && x < b.x + 85 && Math.abs(z - b.z) < 51) return true;
+    if (x > b.x - 56 && x < b.x + 96 && Math.abs(z - b.z) < 51) return true;
   }
   for (const { p, dx, dz, inv, x0, x1, z0, z1 } of routeSegments) {
     if (x < x0 || x > x1 || z < z0 || z > z1) continue;
     const t = clamp(((x - p.x) * dx + (z - p.z) * dz) * inv, 0, 1);
-    if ((x - p.x - t * dx) ** 2 + (z - p.z - t * dz) ** 2 < 12) return true;
+    if ((x - p.x - t * dx) ** 2 + (z - p.z - t * dz) ** 2 < 27) return true;
   }
   return false;
 }
@@ -313,14 +295,14 @@ const doorsBySite = new Map();
 function buildYard(g, b, L, lamp) {
   const x = b.x + L.yard,
     z = b.z;
-  slab(g, x - 25, z - 33, x + 10, z + 34, 0.023, 0x898e83);
-  slab(g, x - 24, z - 30, x + 8, z + 32, 0.039, 0x737979);
   const road = (x1, z1, x2, z2) => {
     deckLine(g, x1, z1, x2, z2, 4.5, 0x50565a, 0.057);
     dashed(g, x1, z1, x2, z2, 0.09, 0xe3d8b4, 0.073, 1.3, 2.2);
   };
   road(x - 9, z - 30, x - 9, z + 32);
   if (L.yard < 100) {
+    slab(g, x - 25, z - 33, x + 10, z + 34, 0.023, 0x898e83);
+    slab(g, x - 24, z - 30, x + 8, z + 32, 0.039, 0x737979);
     road(b.x - 20, z + 30, x - 9, z + 30);
     slab(g, b.x + 14, z + 36, b.x + 46, z + 47, 0.031, 0x777c70);
     road(b.x + 47, z + 30, b.x + 47, z + 40);
@@ -329,8 +311,8 @@ function buildYard(g, b, L, lamp) {
     for (const k of [-1, 1])
       deckLine(g, b.x + 3, z + 36 + k * 2, b.x + 15, z + 36 + k * 2, 0.12, 0xebe6c1, 0.08);
   } else {
+    slab(g, x - 24, z - 30, x + 8, z + 32, 0.039, 0x737979);
     road(b.x + 130, z + 30, x - 9, z + 30);
-    slab(g, -85, 41, -17, 65, 0.028, 0x777c70);
     road(-85, 41, -85, 68);
     for (const lane of [49, 57]) road(-85, lane, -17, lane);
   }
@@ -368,26 +350,64 @@ function buildRegion() {
   addLandmarks(g);
   const strip = (a, b, c, w, y) => deckLine(g, a.x, a.z, b.x, b.z, w, c, y);
   const lamp = (x, z) => lines.push([x, 0.18, z, 0xffcb7b]);
-  for (const { p, dx, dz } of routeSegments) {
-    const q = { x: p.x + dx, z: p.z + dz };
-    strip(p, q, 0x988962, 4.4, 0.006);
-    strip(p, q, 0x505555, 3.7, 0.012);
-    dashed(g, p.x, p.z, q.x, q.z, 0.12, 0xe2d7b0, 0.024, 5, 26);
-    const n = Math.ceil(Math.hypot(dx, dz) / 130);
+  for (const seg of routeSegments) {
+    const len = Math.hypot(seg.dx, seg.dz),
+      ux = seg.dx / len,
+      uz = seg.dz / len,
+      rx = -uz,
+      rz = ux;
+    const pieces = [],
+      end = seg.s0 + len;
+    if (seg.outside && seg.s0 < 24) {
+      let a = seg.s0;
+      const t = Math.min(end, 24);
+      while (a < t - 1e-6) {
+        const b2 = Math.min(t, a + 4);
+        pieces.push([a, b2]);
+        a = b2;
+      }
+      if (end > t + 1e-6) pieces.push([t, end]);
+    } else pieces.push([seg.s0, end]);
+    const lane = (ax, az, bx, bz, y0, y1) => {
+      strip({ x: ax, z: az }, { x: bx, z: bz }, 0x988962, 4.4, y0);
+      strip({ x: ax, z: az }, { x: bx, z: bz }, 0x505555, 3.7, y1);
+    };
+    for (const [sa, sb] of pieces) {
+      const la = sa - seg.s0,
+        lb = sb - seg.s0,
+        off = seg.outside ? 4.8 * Math.min(1, (sa + sb) / 2 / 22) : 0;
+      const ax = seg.p.x + ux * la,
+        az = seg.p.z + uz * la,
+        bx = seg.p.x + ux * lb,
+        bz = seg.p.z + uz * lb;
+      lane(ax, az, bx, bz, 0.006, 0.012);
+      dashed(g, ax, az, bx, bz, 0.12, 0xe2d7b0, 0.024, 5, 26);
+      if (seg.outside) {
+        const cx = ax + rx * off,
+          cz = az + rz * off,
+          dx2 = bx + rx * off,
+          dz2 = bz + rz * off;
+        lane(cx, cz, dx2, dz2, 0.0065, 0.0125);
+        dashed(g, cx, cz, dx2, dz2, 0.12, 0xe2d7b0, 0.025, 5, 26);
+      }
+    }
+    const n = Math.ceil(len / 130);
     for (let i = 0; i < n; i++)
-      lamp(p.x + (i * dx) / n - (dz / n) * 0.11, p.z + (i * dz) / n + (dx / n) * 0.11);
+      lamp(seg.p.x + (i * seg.dx) / n + rx * 2.7, seg.p.z + (i * seg.dz) / n + rz * 2.7);
   }
   for (const [i, b] of mapSim.fields.entries()) {
     const L = mapSim.layout[i];
     const x = b.x;
     for (const [index, r] of L.strips.entries()) {
       if (!i && index < 2) continue;
-      const { z, w, lane } = r,
-        sign = i ? b.z - 19 : [-102, -166, 85][index - 2];
-      const north = sign - 9,
-        south = i ? b.z + 28 : z + 9;
+      if (i && index > 0) continue;
+      const { z, w, lane } = r;
+      const standZs = L.stands.filter((s) => s.s === index).map((s) => s.z);
+      const minStand = Math.min(z, ...standZs);
+      const north = Math.min(lane - 3, minStand - 3),
+        south = Math.max(z + 9, ...standZs.map((sz) => sz + 3));
       slab(g, x - w - 3, north, x + w + 3, south, 0.01, 0x868c6c);
-      slab(g, x - w - 2, sign - 5, x + w + 2, lane + 1.6, 0.033, 0x99998c);
+      slab(g, x - w - 2, Math.min(lane - 1.6, minStand - 3), x + w + 2, z + 5, 0.033, 0x99998c);
       const names = i
         ? ['09', '27']
         : [
@@ -412,14 +432,15 @@ function buildRegion() {
           deckLine(g, s.x - 0.6, s.z, s.x + 0.6, s.z, 0.2, 0xffffff, 0.066);
           continue;
         }
-        deckLine(g, s.x, s.z - 1, s.x, lane, 0.075, 0xf0bb54, 0.046);
+        const side = Math.sign(lane - s.z) || 1;
+        deckLine(g, s.x, s.z + side, s.x, lane, 0.075, 0xf0bb54, 0.046);
         for (const d of [-1, 1])
           deckLine(g, s.x + d * 2.8, s.z - 2, s.x + d * 2.8, s.z + 2, 0.07, 0xe9e5d5, 0.046);
       }
       for (const sx of [-1, 1])
         for (let j = 0; j < 18; j++) {
-          const x = b.x + sx * (w + 3);
-          box(g, 0.09, 0.96, 0.09, j % 2 ? b.accent : 0x646960, x, 0.48, north + (j * (south - north)) / 17);
+          const px = b.x + sx * (w + 3);
+          box(g, 0.09, 0.96, 0.09, j % 2 ? b.accent : 0x646960, px, 0.48, north + (j * (south - north)) / 17);
         }
     }
     buildYard(g, b, L, lamp);
@@ -502,40 +523,36 @@ function buildRegion() {
       for (let j = 0; j < 3; j++) cyl(g, 1.65, 1.65, 1.9, 14, 0xe2ded1, x + 4 + j * 3.75, 0.95, b.z + 14);
       textDecal(g, b.code, 6, 3, x + 32, 0.058, b.z + 19, 0);
     } else {
-      for (const sx of [-1, 1]) deckLine(g, sx * 75, -106, sx * 75, -58, 2.3, 0x646962, 0.024);
-      deckLine(g, -75, -107, 75, -107, 2.3, 0x646962, 0.024);
-      for (const x of [-130, 130]) deckLine(g, x, -175, x, 130, 3.6, 0x565758, 0.02);
-      for (const z of [-175, -119, 68, 130]) deckLine(g, -130, z, 130, z, 3.6, 0x565758, 0.02);
-      // Service yard lanes, storage blocks and gate lights tie the three
-      // aprons to the central airfield instead of leaving isolated strips.
-      for (const d of [-1, 1]) {
-        const xv = 114 * d;
-        deckLine(g, xv, -175, xv, 130, 2.7, 0x666861, 0.022);
-        for (const z of [-148, -86, 103]) {
-          deckLine(g, d * (z === -86 ? 69 : 108), z, d * 130, z, 2.75, 0x737575, 0.033);
-          for (const dx of [116, 127]) lamp(dx * d, z - 1.7);
-        }
-        for (const z of [-34, 4, 43]) deckLine(g, d * 75, z, d * 130, z, 2.2, 0x666861, 0.022);
-        for (const j of [-1, 1]) {
-          const x = d * 88 + j * 3.2;
-          cyl(g, 2.55, 2.55, 2.4, 14, 0xbfc5bf, x, 1.22, -99);
-          cyl(g, 2.58, 2.58, 0.23, 14, 0xb15c3c, x, 1.95, -99);
-          cyl(g, 0.47, 0.47, 0.22, 8, 0x556664, x, 2.52, -99);
-        }
-        for (const z of [-53, -17, 20]) {
-          slab(g, 115 * d - 2, z - 7, 115 * d + 2, z + 7, 0.029, 0x85847b);
-          for (let j = 0; j < 6; j++)
-            box(g, 4, 1.38, 1.7, [0x9c5942, 0x4d636b, 0x84784d][j % 3], 120 * d, 0.7, z - 5 + j * 2.1);
+      const cols = [0x9c5942, 0x4d636b, 0x84784d];
+      for (const s of L.structures) {
+        if (s.kind === 'warehouse') {
+          slab(g, s.x - 5, s.z - 7, s.x + 5, s.z + 7, 0.015, 0x979282);
+          buildBuilding(g, s.x, s.z, s.w, s.d, s.h, BASE.winMat, 0, 0x847c69);
+          for (const a of [-2, 0, 2]) box(g, 1.2, 0.22, 6, 0x465d6a, s.x + a, s.h + 0.3, s.z);
+          for (const k of [-1, 1]) box(g, 1.1, 0.36, 1.4, 0x626a6b, s.x + k * 2.4, s.h + 0.42, s.z - 4.2);
+          box(g, 1.8, 0.9, 0.08, 0x3e4a4d, s.x, 0.55, s.z + 5.06);
+          for (const k of [-1, 1]) box(g, 0.16, 0.5, 0.16, 0x4a5254, s.x + k * 3.4, 0.25, s.z + 5.4);
+        } else if (s.kind === 'containers') {
+          for (let k = 0; k < 3; k++)
+            for (let j = 0; j < 2; j++) {
+              const cx = s.x + (j ? 1.1 : -1.1),
+                cz = s.z + (k - 1) * 4.9,
+                c = cols[(k + j) % 3];
+              box(g, 2.2, 1.4, 4.2, c, cx, 0.72, cz);
+              for (const b2 of [-1.5, -0.5, 0.5, 1.5]) box(g, 2.26, 1.34, 0.06, 0x333d40, cx, 0.72, cz + b2);
+            }
+        } else if (s.kind === 'tanks') {
+          slab(g, s.x - 7, s.z - 3.6, s.x + 7, s.z + 3.6, 0.02, 0x7d817a);
+          for (const k of [-1, 1]) {
+            const tx = s.x + k * 3.2;
+            cyl(g, 2.55, 2.55, 2.4, 16, 0xbfc5bf, tx, 1.22, s.z);
+            cyl(g, 2.58, 2.58, 0.23, 16, 0xb15c3c, tx, 1.95, s.z);
+            cyl(g, 0.47, 0.47, 0.22, 8, 0x556664, tx, 2.52, s.z);
+            for (let b2 = 0; b2 < 9; b2++) box(g, 0.5, 0.05, 0.06, 0x505d60, tx, 0.3 + b2 * 0.25, s.z + 2.56);
+          }
+          box(g, 6.6, 0.16, 0.24, 0x50595b, s.x, 0.2, s.z + 3.1);
         }
       }
-      for (const d of [-1, 1])
-        for (let j = 0; j < 6; j++) {
-          const x = d * (90 + (j % 2) * 13),
-            z = -46 + Math.floor(j / 2) * 39;
-          slab(g, x - 5, z - 7, x + 5, z + 7, 0.015, 0x979282);
-          buildBuilding(g, x, z, 8, 10, 2.3, BASE.winMat, 0, 0x847c69);
-          for (const a of [-2, 0, 2]) box(g, 1.2, 0.22, 6, 0x465d6a, x + a, 2.6, z);
-        }
     }
   }
   dynamic.push(navLights(g, lines, null, 0.8));

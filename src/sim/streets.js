@@ -2,47 +2,51 @@ import { X, Z, fields, layout, clamp, dist } from './map.js'
 
 // Per-world, per-tick reservations. Navigation scratch never enters a save file.
 const owners = new WeakMap()
-const obstacles = layout.map((l) =>
-  l.sites
-    .filter((p) => p.kind !== 'strip')
-    .map((p) => {
-      const [a, b] = {
-        hangar: [6.4, 5.4],
-        shop: [7, 5.8],
-        store: [6, 5],
-        fuel: [6, 5],
-        tower: [3, 3],
-        depot: [4, 4],
-        power: [3, 3],
-        radar: [4, 4],
-        battery: [3, 3],
-      }[p.kind] || [3.25, 3.4]
-      return { ...p, a, b }
-    }),
-)
+const footprint = (p) => {
+  const [a, b] = {
+    hangar: [6.4, 5.4],
+    shop: [7, 5.8],
+    store: [6, 5],
+    fuel: [6, 5],
+    tower: [3, 3],
+    depot: [4, 4],
+    power: [3, 3],
+    radar: [4, 4],
+    battery: [3, 3],
+  }[p.kind] || [3.25, 3.4]
+  return { ...p, a, b }
+}
+const legacyObstacles = layout.map((l) => l.sites.filter((p) => p.kind !== 'strip').map(footprint))
 // Non-interactive warehouse rows and container yards use the same
 // footprints as the regional scenery.
 for (const d of [-1, 1]) {
   for (const x of [90, 103])
-    for (const z of [-46, -7, 32]) obstacles[0].push({ x: d * x, z, a: 5.55, b: 6.35 })
-  for (const z of [-53, -17, 20]) obstacles[0].push({ x: d * 120, z, a: 3.4, b: 7.7 })
-  obstacles[0].push({ x: d * 88, z: -99, a: 7, b: 4.1 })
+    for (const z of [-46, -7, 32]) legacyObstacles[0].push({ x: d * x, z, a: 5.55, b: 6.35 })
+  for (const z of [-53, -17, 20]) legacyObstacles[0].push({ x: d * 120, z, a: 3.4, b: 7.7 })
+  legacyObstacles[0].push({ x: d * 88, z: -99, a: 7, b: 4.1 })
 }
 for (let i = 1; i < fields.length; i++) {
   const b = fields[i]
-  obstacles[i].push(
+  legacyObstacles[i].push(
     { x: b.x - 19, z: b.z + 14, a: 8.6, b: 3.3 },
     { x: b.x + 7.8, z: b.z + 14, a: 6.7, b: 3.1 },
   )
 }
+const obstacles = layout.map((l, i) =>
+  l.obstacles ? l.obstacles.filter((p) => p.kind !== 'strip').map((p) => ({ ...p })) : legacyObstacles[i],
+)
 const sep = 3.45
+const sepParked = 2.4
+const clearance = 0.85
 const key = (x, z) => Math.floor(x / 8) * 8192 + Math.floor(z / 8)
 const turns = [0, 0.32, -0.32, 0.66, -0.66, 1.04, -1.04, 1.37, -1.37, 1.68, -1.68, 2.2, -2.2, Math.PI]
 const boxes = (x, z) => {
   for (let i = 0; i < fields.length; i++)
     if (Math.abs(x - fields[i].x) < 195 && Math.abs(z - fields[i].z) < 200) return obstacles[i]
 }
-const inside = (p, x, z) => Math.abs(x - p.x) < p.a && Math.abs(z - p.z) < p.b
+const inside = (p, x, z) => Math.abs(x - p.x) < p.a + clearance && Math.abs(z - p.z) < p.b + clearance
+const soft = (v) => v.kind === 'ground' && !v.manual && !v.staff && v.mode === 'idle' && !v.waitFor && !v.service
+const nearLimit = (v, relax) => (relax && soft(v) ? sepParked : sep)
 function blocked(blocks, u, x, z) {
   if (!blocks) return false
   for (const p of blocks) {
@@ -51,6 +55,28 @@ function blocked(blocks, u, x, z) {
   }
   return false
 }
+const solid = (blocks, u, x, z) => {
+  for (const p of blocks) {
+    if (!inside(p, x, z) || (p.id && u.service?.bay === p.id && u.service.type === 'shop')) continue
+    if (inside(p, u.x, u.z)) continue
+    return true
+  }
+  return false
+}
+const straight = (blocks, u, ax, az, bx, bz) => {
+  const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / 0.8))
+  for (let k = 1; k <= n; k++) {
+    const t = k / n
+    if (solid(blocks, u, ax + (bx - ax) * t, az + (bz - az) * t)) return false
+  }
+  return true
+}
+const groundAir = (u) =>
+  !u.dead &&
+  !u.gone &&
+  (u.y ?? 0) < 1.2 &&
+  (['parked', 'queued', 'taxi', 'taxiIn', 'roll', 'liftTaxi', 'liftRoll', 'loadTaxi', 'liftPark'].includes(u.mode) ||
+    (['approach', 'final', 'liftFinal'].includes(u.mode) && (u.y ?? 0) < 1.2))
 export class Traffic {
   constructor() {
     this.cells = new Map()
@@ -65,8 +91,8 @@ export class Traffic {
     }
     this.cells.clear()
     for (const u of units)
-      if (u.kind === 'ground' && !u.dead && !u.gone && u.mode !== 'waiting' && u.mode !== 'cargo')
-        this.register(u)
+      if (u.kind === 'ground' && !u.dead && !u.gone && u.mode !== 'waiting' && u.mode !== 'cargo') this.register(u)
+      else if (u.kind === 'air' && groundAir(u)) this.register(u)
   }
   register(u) {
     const k = key(u.x, u.z)
@@ -106,7 +132,7 @@ export class Traffic {
 }
 // Find a short detour around fixed walls and parked vehicles when straight
 // driving stalls. Bound each search to a local window and reuse its waypoints.
-function detour(u, p, c, blocks) {
+function detour(u, p, c, blocks, relax) {
   const span = 20,
     step = 1.8,
     open = [],
@@ -118,7 +144,7 @@ function detour(u, p, c, blocks) {
         v !== u &&
         Math.abs(v.x - u.x) < 40 &&
         Math.abs(v.z - u.z) < 40 &&
-        (v.mode === 'idle' || v.waitFor || v.service?.stage === 'work' || v.manual?.arrived)
+        (v.mode === 'idle' || v.waitFor || v.service?.stage === 'work' || v.manual?.arrived || (v.kind === 'air' && groundAir(v)))
       )
         parked.push(v)
   const start = { x: u.x, z: u.z, i: 0, j: 0, g: 0, d: dist(u, p), score: 0 }
@@ -139,7 +165,11 @@ function detour(u, p, c, blocks) {
         seen.add(id)
         const x = u.x + i * step,
           z = u.z + j * step
-        if (blocked(blocks, u, x, z) || parked.some((v) => (v.x - x) ** 2 + (v.z - z) ** 2 < sep * sep))
+        if (
+          solid(blocks, u, x, z) ||
+          !straight(blocks, u, a.x, a.z, x, z) ||
+          parked.some((v) => (v.x - x) ** 2 + (v.z - z) ** 2 < nearLimit(v, relax) ** 2)
+        )
           continue
         const g = a.g + Math.hypot(x - a.x, z - a.z),
           d = Math.hypot(x - p.x, z - p.z)
@@ -163,6 +193,7 @@ export function drive(u, p, speed, dt) {
   if (d < 0.03) {
     c.path = null
     c.stuck = 0
+    c.squeeze = false
     return true
   }
   if (u.mode === 'road') {
@@ -178,12 +209,20 @@ export function drive(u, p, speed, dt) {
         return false
       }
   }
-  if (c.path?.length && dist(c.goal, p) > 3) c.path = []
+  if (c.path?.length && dist(c.goal, p) > 3) {
+    c.path = []
+    c.squeeze = false
+  }
   if (c.path?.length && dist(u, c.path.at(-1)) < 0.6) c.path.pop()
   if (c.cool > 0) c.cool -= dt
   if (c.stuck > 1.25) {
     if (blocks && u.mode !== 'raid' && u.mode !== 'road' && !(c.cool > 0)) {
-      detour(u, p, c, blocks)
+      detour(u, p, c, blocks, false)
+      c.squeeze = false
+      if (!c.path.length) {
+        detour(u, p, c, blocks, true)
+        c.squeeze = c.path.length > 0
+      }
       c.cool = 3.8 + (u.id % 5)
     }
     c.side *= -1
@@ -216,7 +255,8 @@ export function drive(u, p, speed, dt) {
     let hit = false
     for (const v of near) {
       const gap = (x - v.x) ** 2 + (z - v.z) ** 2
-      if (gap < sep * sep && gap <= (u.x - v.x) ** 2 + (u.z - v.z) ** 2) {
+      const lim = nearLimit(v, c.squeeze)
+      if (gap < lim * lim && gap <= (u.x - v.x) ** 2 + (u.z - v.z) ** 2) {
         hit = true
         break
       }
@@ -240,6 +280,7 @@ export function drive(u, p, speed, dt) {
     if (progress >= d - 0.001) {
       c.path = null
       c.stuck = 0
+      c.squeeze = false
       return true
     }
     return false

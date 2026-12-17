@@ -228,14 +228,25 @@ function snapshot() {
       height: Math.round(p.y * 10),
       kind: actor?.kind,
       mission: actor?.manual?.text,
+      role: actor?.role ?? p.role,
+      maxHp: actor?.maxHp,
+      actions: actor && !actor.dead ? mapSim.availableActions(actor) : [],
+      hp:
+        actor && !actor.dead
+          ? actor.hp < (actor.maxHp ?? 100)
+            ? Math.max(0, Math.round((100 * actor.hp) / (actor.maxHp ?? 100)))
+            : undefined
+          : u.hp,
       resources:
         actor || p.role === 'battery'
           ? {
-              health: Math.max(0, Math.round(p.hp)),
+              health: Math.max(0, Math.round((100 * p.hp) / (p.maxHp ?? 100))),
               fuel: Math.floor(p.fuel),
               tank: p.tank,
               arcs: Math.floor(p.arcs),
               maxArcs: p.maxArcs,
+              bombs: Math.floor(p.bombs || 0),
+              maxBombs: p.maxBombs || 0,
               rounds: Math.floor(p.rounds),
               maxRounds: p.maxRounds,
               stock: Math.floor(p.stock),

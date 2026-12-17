@@ -76,6 +76,111 @@ export function along(u, dt) {
   if (move(u, point(p[0], p[1], p[2]), Math.max(0.6, u.v), dt)) u.path.shift()
   return !u.path.length
 }
+function rollPath(wps) {
+  const out = []
+  const add = (x, z, v) => {
+    const last = out[out.length - 1]
+    if (last && Math.hypot(last[0] - x, last[1] - z) < 0.25) {
+      last[0] = x
+      last[1] = z
+      last[3] = Math.min(last[3], v)
+      return
+    }
+    out.push([x, z, 0, v])
+  }
+  const w = []
+  for (const p of wps) {
+    const last = w[w.length - 1]
+    if (!last || Math.hypot(p.x - last.x, p.z - last.z) > 0.3) w.push(p)
+  }
+  if (w.length < 2) return out
+  const n = w.length
+  const legs = []
+  for (let i = 0; i < n - 1; i++) {
+    const dx = w[i + 1].x - w[i].x,
+      dz = w[i + 1].z - w[i].z,
+      d = Math.hypot(dx, dz)
+    legs.push({ d, ux: dx / d, uz: dz / d })
+  }
+  const corners = []
+  for (let i = 1; i < n - 1; i++) {
+    const a = legs[i - 1],
+      b = legs[i]
+    const cross = a.ux * b.uz - a.uz * b.ux,
+      dot = clamp(a.ux * b.ux + a.uz * b.uz, -1, 1),
+      delta = Math.atan2(Math.abs(cross), dot)
+    if (delta < 0.06 || delta > 2.8) {
+      corners.push(null)
+      continue
+    }
+    const tanHalf = Math.tan(delta / 2),
+      avail = Math.min(5, a.d * 0.48, b.d * 0.48),
+      R = Math.min(3.2, avail / tanHalf),
+      t = R * tanHalf,
+      vc = Math.max(1.6, Math.min(w[i - 1].v, w[i].v, R * 2.2, 5.2))
+    corners.push({ t, delta, vc, s: cross >= 0 ? 1 : -1, R })
+  }
+  for (let i = 0; i < n - 1; i++) {
+    const leg = legs[i],
+      from = w[i],
+      to = w[i + 1]
+    const c0 = i > 0 ? corners[i - 1] : null,
+      c1 = i < n - 2 ? corners[i] : null
+    const s0 = c0 ? c0.t : 0,
+      s1 = leg.d - (c1 ? c1.t : 0)
+    const vLeg = from.v,
+      nextV = c1 ? c1.vc : to.v
+    const em = (s, v) => add(from.x + leg.ux * s, from.z + leg.uz * s, v)
+    const decel = Math.max(0, (vLeg * vLeg - nextV * nextV) / 8 + 1.2),
+      mark = s1 - decel
+    for (let s = s0 + 11; s < mark - 0.4; s += 11) if (s > s0 + 0.6) em(s, vLeg)
+    if (mark > s0 + 0.6 && mark < s1 - 0.3) em(mark, nextV)
+    em(s1, nextV)
+    if (!c1) continue
+    const B = to,
+      { delta, R, t } = c1,
+      u2 = legs[i + 1]
+    const hd = Math.sin(delta / 2)
+    const nx = (u2.ux - leg.ux) / 2 / hd,
+      nz = (u2.uz - leg.uz) / 2 / hd
+    const cx = B.x + nx * (R / Math.cos(delta / 2)),
+      cz = B.z + nz * (R / Math.cos(delta / 2))
+    const ang0 = Math.atan2(B.z - leg.uz * t - cz, B.x - leg.ux * t - cx)
+    const N = Math.max(2, Math.ceil(delta / 0.2))
+    for (let k = 1; k <= N; k++) {
+      const ang = ang0 + c1.s * delta * (k / N)
+      add(cx + Math.cos(ang) * R, cz + Math.sin(ang) * R, c1.vc)
+    }
+  }
+  return out
+}
+function taxiBlocked(world, u) {
+  const p = u.path[0]
+  if (!p) return false
+  const dx = p[0] - u.x,
+    dz = p[1] - u.z,
+    dd = Math.hypot(dx, dz)
+  if (dd < 0.05) return false
+  const ux = dx / dd,
+    uz = dz / dd,
+    ahead = 4.6 + u.v * 1.05
+  for (const v of world.s.units) {
+    if (v === u || v.dead || v.gone || v.carrier) continue
+    const rx = v.x - u.x,
+      rz = v.z - u.z
+    if (Math.abs(rx) > ahead + 4 || Math.abs(rz) > ahead + 4) continue
+    const along = rx * ux + rz * uz,
+      lat = Math.abs(rx * uz - rz * ux)
+    if (v.kind === 'ground') {
+      if (Math.hypot(rx, rz) < 5.6 && along > -1.5) return true
+      continue
+    }
+    if (v.kind !== 'air' || v.base !== u.base || v.y > 1.2) continue
+    if (['taxi', 'taxiIn', 'roll', 'liftTaxi', 'liftRoll', 'loadTaxi', 'climb'].includes(v.mode) && along > 0.2 && along < ahead && lat < 3.4)
+      return true
+  }
+  return false
+}
 // Bank through changes of direction. A soft turn inside the perimeter keeps
 // patrols in the world. Only an explicit exit leg can aim at the boundary.
 export function fly(u, goal, alt, speed, dt, edge = false, formation = false) {
@@ -104,7 +209,8 @@ export function fly(u, goal, alt, speed, dt, edge = false, formation = false) {
   u.v += clamp(speed * (1 - 0.22 * Math.min(1, Math.abs(dif))) - u.v, -24 * dt * accel, 19 * dt * accel)
   u.x = clamp(u.x + Math.cos(u.h) * dt * u.v, -X, X)
   u.z = clamp(u.z + Math.sin(u.h) * dt * u.v, -Z, Z)
-  u.y += clamp(alt - u.y, -dt * 3, dt * 3)
+  const vy = Math.min(3, Math.max(0.8, u.v * 0.12))
+  u.y += clamp(alt - u.y, -dt * vy, dt * vy)
 }
 export function circle(at, t, r, phase = 0) {
   return point(at.x + Math.cos(t + phase) * r, at.z + Math.sin(t + phase) * r)
@@ -129,7 +235,7 @@ export function approach(u, s) {
       13 - t * 3,
     ])
   }
-  u.path.push([s.x - s.w + 6, z, 0, 9], [s.x + s.w - 19, z, 0, 8], [s.x + s.w - 2, z, 0, 3])
+  u.path.push([s.x - s.w + 6, z, 0, 9], [s.x + s.w - 10, z, 0, 8])
 }
 // Both central strips share the curved approach. Stagger entry only while
 // the preceding aircraft still occupies that curve, not during touchdown.
@@ -150,12 +256,8 @@ function freeStrip(world, u, landing) {
     !(b.arrivals[k] > world.s.t) &&
     !world.s.sites.some((p) => p.base === u.base && p.strip === k && p.hp <= 0)
   if (!open(i)) {
-    // Parallel central runways share a taxi lane. Other aprons can use
-    // another runway if theirs is shut.
-    const closed = world.s.sites.some((p) => p.base === u.base && p.strip === i && p.hp <= 0)
-    if (i < 2 && strips.length > 1 && open(1 - i)) i = 1 - i
-    else if (closed || landing) i = strips.findIndex((_, k) => open(k))
-    else return null
+    const lane = strips[i].lane
+    i = strips.findIndex((s, k) => s.lane === lane && open(k))
     if (i < 0) return null
   }
   if (landing && approachBusy(world, u.base, i)) return null
@@ -188,6 +290,7 @@ function park(world, u) {
   delete u.cover
   u.readyAt = world.s.t + 19
   u.h = u.heli ? 0 : -Math.PI / 2
+  delete u.reverse
   world.deliver(u)
 }
 export function moveAir(world, u, dt) {
@@ -237,40 +340,70 @@ export function moveAir(world, u, dt) {
       ]
       return
     }
-    const strip = layout[u.base].strips[pad.s]
+    const strips = layout[u.base].strips,
+      strip = strips[pad.s],
+      lane = strip.lane,
+      hold = Math.max(...strips.filter((s) => s.lane === lane).map((s) => s.x - s.w)) + 10
     if (s.bases[u.base].taxi[pad.s] > s.t) return
     s.bases[u.base].taxi[pad.s] = s.t + 2.4
     u.mode = 'taxi'
-    u.path = [
-      [u.x, strip.lane, 0, 2.8],
-      [strip.x - strip.w, strip.lane, 0, 5.5],
-    ]
+    u.reverse = false
+    if ((lane - u.z) * Math.sin(u.h) < -0.01) {
+      u.reverse = true
+      u.path = [[u.x, lane, 0, 2.4]]
+      if (u.x > hold + 0.6) u.path.push(...rollPath([{ x: u.x, z: lane, v: 4.2 }, { x: hold, z: lane, v: 4.6 }]))
+    } else {
+      const wps = [{ x: u.x, z: u.z, v: 3.6 }, { x: u.x, z: lane, v: 4.6 }]
+      if (u.x > hold + 0.6) wps.push({ x: hold, z: lane, v: 4.6 })
+      u.path = rollPath(wps)
+    }
   } else if (mode === 'taxi') {
-    // Keep the queue spaced on the taxiway.
-    if (
-      world.traffic.some(
-        (v) =>
-          v !== u &&
-          v.base === u.base &&
-          v.mode === 'taxi' &&
-          Math.abs(v.z - u.z) < 1.2 &&
-          (v.x < u.x || (v.x === u.x && v.id < u.id)) &&
-          u.x - v.x < 4.5,
-      )
-    )
+    if (u.reverse) {
+      const p = u.path[0],
+        dx = p[0] - u.x,
+        dz = p[1] - u.z,
+        d = Math.hypot(dx, dz)
+      u.v += clamp(2.4 - u.v, -4 * dt, 3.6 * dt)
+      const step = Math.max(0.4, u.v) * dt
+      if (d <= step || d < 0.05) {
+        u.x = p[0]
+        u.z = p[1]
+        u.path.shift()
+        u.reverse = false
+        u.v = Math.min(u.v, 2.4)
+      } else {
+        u.x += (dx / d) * step
+        u.z += (dz / d) * step
+      }
       return
+    }
+    const p0 = u.path[0]
+    if (p0 && u.v < 1.5) {
+      const want = Math.atan2(p0[1] - u.z, p0[0] - u.x)
+      if (Math.abs(angle(want - u.h)) > 0.5) {
+        turn(u, want, 2.3, dt)
+        u.v = 0
+        return
+      }
+    }
+    if (taxiBlocked(world, u)) {
+      u.v = 0
+      return
+    }
     if (!along(u, dt)) return
     const strip = freeStrip(world, u, false)
     if (!strip) {
       u.v = 0
       return
     }
+    const xs = strip.x - strip.w
     u.mode = 'roll'
-    u.path = [
-      [strip.x - strip.w, strip.z, 0, 3.6],
-      [strip.x - strip.w + 4, strip.z, 0, 4],
-      [strip.x + 8, strip.z, 0, 14],
-    ]
+    u.path = rollPath([
+      { x: u.x, z: u.z, v: 6 },
+      { x: xs, z: strip.lane, v: 5 },
+      { x: xs, z: strip.z, v: 14 },
+      { x: strip.x + 8, z: strip.z, v: 14 },
+    ])
   } else if (mode === 'roll') {
     if (!world.operable(u.base, u.strip)) return
     openThreshold(world, u)
@@ -364,18 +497,22 @@ export function moveAir(world, u, dt) {
       park(world, u)
       return
     }
-    const strip = layout[u.base].strips[u.strip]
+    const strip = layout[u.base].strips[u.strip],
+      xExit = strip.x + strip.w - 2
     u.mode = 'taxiIn'
-    u.path = [
-      [u.x, strip.lane, 0, 3],
-      [pad.x, strip.lane, 0, 5],
-      [pad.x, pad.z, 0, 2.5],
-    ]
+    u.path = rollPath([
+      { x: u.x, z: u.z, v: 4.2 },
+      { x: xExit, z: strip.z, v: 3.4 },
+      { x: xExit, z: strip.lane, v: 4.4 },
+      { x: pad.x, z: strip.lane, v: 3.6 },
+      { x: pad.x, z: pad.z, v: 2.4 },
+    ])
   } else if (mode === 'taxiIn') {
-    if (!along(u, dt)) {
-      if (u.path.length <= 2) release(world, u)
+    if (taxiBlocked(world, u)) {
+      u.v = 0
       return
     }
+    if (!along(u, dt)) return
     release(world, u)
     park(world, u)
   }
