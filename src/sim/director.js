@@ -100,6 +100,14 @@ const groundedAir = (u) =>
   u.mode !== 'cargo' &&
   !airborne(u)
 const surface = (u) => !!u && (u.kind === 'ground' || groundedAir(u))
+const flakFlight = (u) => !!u && u.kind === 'air' && u.mode === 'flight' && !u.dead && !u.gone
+const salvoTarget = (world, id) => {
+  if (typeof id === 'number') return world.byId.get(id) || world.s.units.find((u) => u.id === id)
+  if (typeof id !== 'string') return null
+  return id.startsWith('r')
+    ? sections[Number(id.slice(1))]
+    : world.s.sites.find((p) => p.id === id)
+}
 const fighters = ['f16', 'f15', 'f22', 'f35']
 const duties = ['追击', '缠斗', '规避', '脱离', '僚机掩护']
 export class Director extends Logistics {
@@ -623,6 +631,7 @@ export class Director extends Logistics {
         return false
       const gap = dist(u, t.center || t)
       if (gap > profile(u).reach || !availableAction(this, u, t)) return false
+      if (u.salvo) return false
       if (u.role === 'bomber') {
         if (!u.bombs) return false
         if (!castBomb(this, u, t, power)) return false
@@ -678,11 +687,18 @@ export class Director extends Logistics {
       const target = next(
         nearFoes(u).filter(
           (t) =>
-            !t.dead && availableAction(this, u, t) && (u.role === 'guard' ? surface(t) : t.kind === 'air'),
+            !t.dead &&
+            availableAction(this, u, t) &&
+            (u.role === 'guard' ? surface(t) : u.role === 'flak' ? flakFlight(t) : t.kind === 'air'),
         ),
         u,
       )
-      cueMount(this, u, (u.manual?.target && this.byId.get(u.manual.target)) || target)
+      const manual = u.manual?.target && this.byId.get(u.manual.target)
+      cueMount(
+        this,
+        u,
+        manual && (u.role !== 'flak' || flakFlight(manual)) ? manual : target,
+      )
     }
     for (const b of s.sites)
       if (b.kind === 'battery' && b.hp) {
@@ -709,11 +725,14 @@ export class Director extends Logistics {
               u,
             )
       const guardPlane = u.bomberEscort ? next(squadBombers, u) : null
+      const flightOnly = u.role === 'flak'
       const flyer = next(
         nearby.filter(
           (a) =>
             !a.dead &&
-            (a.mode === 'flight' || groundedAir(a)) &&
+            (flightOnly
+              ? a.kind === 'air' && a.mode === 'flight' && !a.gone
+              : a.mode === 'flight' || groundedAir(a)) &&
             availableAction(this, u, a) &&
             (!u.bomberEscort || (guardPlane && dist(a, guardPlane) < 700)) &&
             (a.manual ||
@@ -744,7 +763,10 @@ export class Director extends Logistics {
           const prop = r.objective === 'road' && road && s.health[road.i] ? road : null
           const nearSite = site && (!goal || dist(site, u) < dist(goal, u))
           cueMount(this, u, prop || (nearSite ? site : goal))
-        } else if (u.role === 'flak' || u.role === 'shield') cueMount(this, u, flyer)
+        } else if (u.role === 'flak') {
+          const manual = u.manual?.target && this.byId.get(u.manual.target)
+          cueMount(this, u, manual && flakFlight(manual) ? manual : flyer)
+        } else if (u.role === 'shield') cueMount(this, u, flyer)
         continue
       }
       const choose =
@@ -831,6 +853,15 @@ export class Director extends Logistics {
         return
       }
       if (animatePass(this, u, dt)) return
+      if (u.role === 'bomber' && u.salvo) {
+        const target = salvoTarget(this, u.salvo.target),
+          dest = target && (target.center || target)
+        if (target && !target.dead && !target.gone && target.hp !== 0 && target.kind !== 'air' && dest) {
+          u.task = '俯冲轰炸'
+          fly(u, dest, height(u), 16, dt, false, true)
+          return
+        }
+      }
       const team = this.responses.get(u.wing)
       const guide = team?.lead
       const prev = this.byId.get(u.rival)
@@ -990,6 +1021,15 @@ export class Director extends Logistics {
       return
     }
     if (animatePass(this, u, dt)) return
+    if (u.role === 'bomber' && u.salvo) {
+      const target = salvoTarget(this, u.salvo.target),
+        dest = target && (target.center || target)
+      if (target && !target.dead && !target.gone && target.hp !== 0 && target.kind !== 'air' && dest) {
+        u.task = '俯冲轰炸'
+        fly(u, dest, height(u), 16, dt, false, true)
+        return
+      }
+    }
     if (u.bomberEscort) {
       const guard = next(
         s.units.filter((v) => v.enemy && !v.dead && v.wing === r.id && v.role === 'bomber' && v.mode === 'flight'),

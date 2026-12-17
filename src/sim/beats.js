@@ -16,7 +16,8 @@ export function beginActions(w) {
   }
   for (const u of w.s.units) {
     if (u.dead || u.gone) continue
-    if (u.burst) addAction(w, u.burst.target, u.id, u.role)
+    if (u.salvo && u.bombs > 0) addAction(w, u.salvo.target, u.id, u.role)
+    else if (u.burst) addAction(w, u.burst.target, u.id, u.role)
     else if (u.track && u.trackingUntil > w.s.t && !(u.cool > w.s.t)) addAction(w, u.track, u.id, u.role)
   }
   for (const u of w.s.sites)
@@ -46,6 +47,7 @@ export function bookAction(w, u, t) {
 export function castArc(world, u, t, power) {
   const { s } = world
   if (u.role === 'bomber') return false
+  if (u.role === 'flak' && (!t || t.kind !== 'air' || t.mode !== 'flight' || t.dead || t.gone)) return false
   if (!availableAction(world, u, t)) return false
   if (!spend(u, u.role === 'guard' ? 'rounds' : 'arcs')) return false
   bookAction(world, u, t)
@@ -79,94 +81,239 @@ export function castArc(world, u, t, power) {
   return true
 }
 const BOMB_G = 18
-export function castBomb(world, u, t, power) {
-  const { s } = world
-  if (!t || !t.id || u.role !== 'bomber' || t.kind === 'air') return false
-  const dest = t.center || t
-  const actor = u.kind === 'air'
-  const targetY = 0.25
-  const fall = Math.sqrt((2 * Math.max(1, u.y + 0.15 - targetY)) / BOMB_G)
-  const rd = 0.06 + world.rand() * 0.05
-  const relX = u.x + Math.cos(u.h) * (u.v || 0) * rd
-  const relZ = u.z + Math.sin(u.h) * (u.v || 0) * rd
-  let aimX = dest.x
-  let aimZ = dest.z
+const BOMB_TARGET_Y = 0.25
+const BOMB_BELLY_Y = 0.169
+const BOMB_LATERAL = 2.4
+const SALVO_BATCH = 4
+const SALVO_INTERVAL = 0.3
+function resolveBombTarget(world, id) {
+  if (typeof id === 'number') return world.byId.get(id) || world.s.units.find((u) => u.id === id)
+  if (typeof id !== 'string') return null
+  return id.startsWith('r') ? sections[Number(id.slice(1))] : world.s.sites.find((p) => p.id === id)
+}
+function validBombTarget(world, t) {
+  if (!t || t.kind === 'air' || t.dead || t.gone || t.hp === 0 || t.mode === 'cargo') return false
+  if (t.i !== undefined) return world.s.health[t.i] > 0
+  return true
+}
+function bombRadius(t) {
+  if (t.kind === 'ground' || typeof t.id === 'number') return 5
+  if (t.i !== undefined) return 10
+  if (Number.isFinite(t.w) && Number.isFinite(t.d)) return clamp(Math.max(t.w, t.d) / 2, 3, 14)
+  return 9
+}
+function bombPlaneVelocity(u) {
+  const speed = u.v || 0,
+    pitch = u.pitch || 0
+  return {
+    x: Math.cos(u.h) * Math.cos(pitch) * speed,
+    y: Math.sin(pitch) * speed,
+    z: Math.sin(u.h) * Math.cos(pitch) * speed,
+  }
+}
+function bombFallTime(fromY, vy) {
+  const disc = vy * vy + 2 * BOMB_G * Math.max(0, fromY - BOMB_TARGET_Y)
+  return (vy + Math.sqrt(disc)) / BOMB_G
+}
+function bombTargetPosition(t, ahead) {
+  const c = t.center || t
+  let x = c.x,
+    z = c.z
   if (t.kind === 'ground' && t.v > 0 && Number.isFinite(t.h)) {
-    aimX += Math.cos(t.h) * t.v * (rd + fall)
-    aimZ += Math.sin(t.h) * t.v * (rd + fall)
+    x += Math.cos(t.h) * t.v * ahead
+    z += Math.sin(t.h) * t.v * ahead
   }
-  const dx = aimX - u.x
-  const dz = aimZ - u.z
-  const along = dx * Math.cos(u.h) + dz * Math.sin(u.h)
-  const lateral = Math.abs(-dx * Math.sin(u.h) + dz * Math.cos(u.h))
-  if (!(along > 4 && lateral < Math.max(18, along * 0.55))) return false
-  if (!availableAction(world, u, t)) return false
+  return { x, z }
+}
+function predictBomb(u, target, delay) {
+  const v = bombPlaneVelocity(u)
+  const fromX = u.x + v.x * delay,
+    fromY = u.y + v.y * delay + BOMB_BELLY_Y,
+    fromZ = u.z + v.z * delay
+  const fall = bombFallTime(fromY, v.y)
+  const landX = fromX + v.x * fall,
+    landZ = fromZ + v.z * fall
+  const tp = bombTargetPosition(target, delay + fall)
+  const dx = landX - tp.x,
+    dz = landZ - tp.z
+  const tx = tp.x - fromX,
+    tz = tp.z - fromZ
+  return {
+    fromX,
+    fromY,
+    fromZ,
+    fall,
+    landX,
+    landZ,
+    along: dx * Math.cos(u.h) + dz * Math.sin(u.h),
+    lateral: -dx * Math.sin(u.h) + dz * Math.cos(u.h),
+    front: tx * Math.cos(u.h) + tz * Math.sin(u.h),
+  }
+}
+function releaseBomb(world, u, salvo, target, delay) {
+  const { s } = world
+  if (u.bombs < 1 || !bookAction(world, u, target)) return false
   if (!spend(u, 'bombs')) return false
-  bookAction(world, u, t)
-  const outcome = world.rand() < (t.kind === 'ground' ? 0.66 : 0.82) ? 'hit' : 'miss'
-  let toX = aimX
-  let toZ = aimZ
-  if (outcome !== 'hit') {
-    const hx = aimX - relX
-    const hz = aimZ - relZ
-    const hl = Math.hypot(hx, hz) || 1
-    const side = world.rand() < 0.5 ? -1 : 1
-    const off = 8 + world.rand() * 12
-    toX += (-hz / hl) * off * side
-    toZ += (hx / hl) * off * side
+  const v = bombPlaneVelocity(u)
+  const from = {
+    x: u.x + v.x * delay,
+    y: u.y + v.y * delay + BOMB_BELLY_Y,
+    z: u.z + v.z * delay,
   }
-  const relY = u.y + 0.15
-  const when = s.t + rd + fall
-  const from = { x: relX, y: relY, z: relZ }
-  const v = { x: (toX - relX) / fall, y: 0, z: (toZ - relZ) / fall }
-  const to = { x: toX, y: targetY, z: toZ }
+  const fall = bombFallTime(from.y, v.y)
+  const lat = (world.rand() * 2 - 1) * BOMB_LATERAL
+  const bx = v.x - Math.sin(u.h) * lat,
+    bz = v.z + Math.cos(u.h) * lat
+  const to = { x: from.x + bx * fall, y: BOMB_TARGET_Y, z: from.z + bz * fall }
+  const tp = bombTargetPosition(target, delay + fall)
+  const hit = Math.hypot(to.x - tp.x, to.z - tp.z) <= bombRadius(target)
+  const when = s.t + delay + fall
   const clip = {
     source: u.id,
-    target: t.id,
+    target: target.id,
     when,
     bomb: true,
-    outcome,
-    air: actor,
+    outcome: hit ? 'hit' : 'miss',
+    air: true,
     beat: '俯冲轰炸',
-    h: actor ? u.h : (u.mount ?? u.h ?? 0),
-    pitch: actor ? u.pitch || 0 : u.tilt || 0,
-    delay: rd,
+    h: u.h,
+    pitch: u.pitch || 0,
+    batch: salvo.id,
+    delay,
     duration: fall,
     from,
-    v,
+    v: { x: bx, y: v.y, z: bz },
     g: BOMB_G,
     to,
   }
   s.clips.push(clip)
-  const fx = world.fx('bomb', u, dest)
+  const fx = world.fx('bomb', u, target.center || target)
   if (fx)
     Object.assign(fx, {
       ...clip,
       type: 'bomb',
-      duration: fall,
-      delay: rd,
+      missed: !hit,
       from: { ...from },
-      v: { ...v },
-      g: BOMB_G,
+      v: { ...clip.v },
       to: { ...to },
-      missed: outcome !== 'hit',
-      x: relX,
-      y: relY,
-      z: relZ,
-      when,
+      x: from.x,
+      y: from.y,
+      z: from.z,
     })
   return true
+}
+export function castBomb(world, u, t, power) {
+  const { s } = world
+  if (!t || !t.id || u.role !== 'bomber' || u.kind !== 'air' || t.kind === 'air') return false
+  if (u.dead || u.gone || u.mode !== 'flight' || u.salvo || u.bombs < 1) return false
+  if (!validBombTarget(world, t) || dist(u, t.center || t) > profile(u).reach) return false
+  if (!availableAction(world, u, t)) return false
+  if (!bookAction(world, u, t)) return false
+  u.salvo = {
+    id: u.id + '-' + Math.round(s.t * 100),
+    target: t.id,
+    left: Math.min(SALVO_BATCH, Math.floor(u.bombs)),
+    interval: SALVO_INTERVAL,
+    next: s.t,
+    released: 0,
+    expire: s.t + 16,
+  }
+  return true
+}
+function stepSalvo(world, u, dt) {
+  const salvo = u.salvo
+  if (!salvo) return
+  const { s } = world
+  const target = resolveBombTarget(world, salvo.target)
+  if (
+    u.dead ||
+    u.gone ||
+    u.mode !== 'flight' ||
+    !validBombTarget(world, target) ||
+    s.t > salvo.expire ||
+    salvo.left <= 0
+  ) {
+    delete u.salvo
+    return
+  }
+  if (salvo.released) {
+    while (salvo.left > 0 && salvo.next <= s.t + dt + 1e-9) {
+      const at = Math.max(salvo.next, s.t),
+        delay = at - s.t
+      if (!releaseBomb(world, u, salvo, target, delay)) {
+        delete u.salvo
+        return
+      }
+      salvo.released++
+      salvo.left--
+      salvo.next = at + salvo.interval
+      salvo.expire = at + 8
+    }
+    if (salvo.left <= 0) delete u.salvo
+    return
+  }
+  const radius = bombRadius(target)
+  const corridor = Math.max(radius * 2, 26)
+  const closeLimit = Math.max(radius * 3, 70)
+  const targetPos = target.center || target
+  const nearTarget = dist(u, targetPos) <= closeLimit
+  if (!salvo.closeAt && nearTarget) salvo.closeAt = s.t
+  const p0 = predictBomb(u, target, 0)
+  let delay = null
+  if (p0.along <= 0) {
+    const p1 = predictBomb(u, target, dt)
+    if (p1.along >= 0 && Math.abs(p0.lateral) <= corridor) {
+      let lo = 0,
+        hi = dt
+      for (let i = 0; i < 24; i++) {
+        const mid = (lo + hi) / 2
+        if (predictBomb(u, target, mid).along < 0) lo = mid
+        else hi = mid
+      }
+      const f = (lo + hi) / 2
+      if (Math.abs(predictBomb(u, target, f).lateral) <= corridor) delay = f
+    }
+  } else if (Math.abs(p0.along) <= radius * 0.85 && Math.abs(p0.lateral) <= radius * 0.85) delay = 0
+  if (
+    delay == null &&
+    nearTarget &&
+    Math.abs(p0.lateral) > radius &&
+    ((Math.abs(p0.front) <= Math.max(radius, 18) &&
+      s.t - salvo.closeAt >= 1.5) ||
+      s.t - salvo.closeAt >= 3)
+  )
+    delay = 0
+  if (delay == null) return
+  if (!releaseBomb(world, u, salvo, target, delay)) {
+    delete u.salvo
+    return
+  }
+  salvo.released = 1
+  salvo.left--
+  salvo.next = s.t + delay + salvo.interval
+  salvo.expire = s.t + delay + 8
+  if (salvo.left <= 0) delete u.salvo
 }
 function resolveClips(world) {
   const { s } = world
   let live = 0
   for (const clip of s.clips) {
-    const target =
-      typeof clip.target === 'number'
-        ? world.byId.get(clip.target)
-        : clip.target?.startsWith('r')
-          ? sections[Number(clip.target.slice(1))]
-          : s.sites.find((p) => p.id === clip.target)
+    const target = resolveBombTarget(world, clip.target)
+    if (clip.bomb) {
+      if (s.t < clip.when) {
+        s.clips[live++] = clip
+        continue
+      }
+      if (target && validBombTarget(world, target) && target.kind !== 'air') {
+        const at = target.center || target,
+          dx = clip.to.x - at.x,
+          dz = clip.to.z - at.z,
+          radius = bombRadius(target)
+        if (dx * dx + dz * dz <= radius * radius)
+          world.damage(target, target.kind === 'ground' ? 120 : 180)
+      }
+      continue
+    }
     if (!target || target.dead || target.gone || target.hp === 0 || target.mode === 'cargo') continue
     if (clip.reaction && s.t >= clip.reactAt) {
       clip.reaction = false
@@ -187,12 +334,14 @@ function resolveClips(world) {
       s.clips[live++] = clip
       continue
     }
-    if (clip.outcome === 'hit') world.damage(target, clip.bomb ? (target.kind === 'ground' ? 120 : 180) : target.kind === 'air' && target.hp > 60 ? 52 : 66)
+    if (clip.outcome === 'hit')
+      world.damage(target, target.kind === 'air' && target.hp > 60 ? 52 : 66)
   }
   s.clips.length = live
 }
 
 export function cueMount(world, u, t) {
+  if (u.role === 'flak' && (!t || t.kind !== 'air' || t.mode !== 'flight' || t.dead || t.gone)) return
   if (
     !t ||
     !t.id ||
@@ -231,6 +380,7 @@ function pose(world, u, dt) {
     v.hp === 0 ||
     v.dead ||
     v.gone ||
+    (u.role === 'flak' && (v.kind !== 'air' || v.mode !== 'flight')) ||
     u.dead ||
     u.hp === 0 ||
     s.t > u.trackingUntil ||
@@ -264,6 +414,7 @@ function pose(world, u, dt) {
 }
 export function stepBeats(world, dt) {
   if (world.s.clips.length) resolveClips(world)
+  for (const u of world.s.units) if (u.salvo) stepSalvo(world, u, dt)
   for (const u of world.s.units) if (u.track) pose(world, u, dt)
   for (const b of world.s.sites) if (b.track) pose(world, b, dt)
 }

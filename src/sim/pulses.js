@@ -42,6 +42,7 @@ function tickActor(world, u, dt) {
     !visible(v) ||
     !visible(u) ||
     world.s.t >= clip.end ||
+    (u.role === 'flak' && (v.kind !== 'air' || v.mode !== 'flight' || v.dead || v.gone)) ||
     (ground
       ? u.track !== v.id
       : u.mode !== 'flight' ||
@@ -143,9 +144,12 @@ function tickActor(world, u, dt) {
 function advancePulse(world, p, dt) {
   const v = world.byId.get(p.target)
   const tracked = visible(v)
+  const source = world.byId.get(p.source)
+  const canHit =
+    tracked && !(source?.role === 'flak' && (v.kind !== 'air' || v.mode !== 'flight'))
   const span = Math.min(dt, p.life)
   const step = 160 * span
-  if (tracked) {
+  if (canHit) {
     // Both sprites must be sampled over the same fraction of the last tick.
     const fraction = span / dt
     const x = p.x - p.lastX,
