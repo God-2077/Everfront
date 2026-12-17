@@ -32,9 +32,18 @@ for (let i = 1; i < fields.length; i++) {
     { x: b.x + 7.8, z: b.z + 14, a: 6.7, b: 3.1 },
   )
 }
-const obstacles = layout.map((l, i) =>
-  l.obstacles ? l.obstacles.filter((p) => p.kind !== 'strip').map((p) => ({ ...p })) : legacyObstacles[i],
-)
+const obstacles = layout.map((l, i) => {
+  const set = l.obstacles ? l.obstacles.filter((p) => p.kind !== 'strip').map((p) => ({ ...p })) : legacyObstacles[i]
+  const heli = l.stands.filter((s) => s.heli)
+  if (heli.length) {
+    const x0 = Math.min(...heli.map((s) => s.x)) - 4,
+      x1 = Math.max(...heli.map((s) => s.x)) + 4,
+      z0 = Math.min(...heli.map((s) => s.z)) - 4.5,
+      z1 = Math.max(...heli.map((s) => s.z)) + 4.5
+    set.push({ x: (x0 + x1) / 2, z: (z0 + z1) / 2, a: (x1 - x0) / 2, b: (z1 - z0) / 2, heli: true })
+  }
+  return set
+})
 const sep = 3.45
 const sepParked = 2.4
 const clearance = 0.85
@@ -70,6 +79,180 @@ const straight = (blocks, u, ax, az, bx, bz) => {
     if (solid(blocks, u, ax + (bx - ax) * t, az + (bz - az) * t)) return false
   }
   return true
+}
+const solidAt = (u, x, z) => {
+  for (let i = 0; i < fields.length; i++) {
+    if (Math.abs(x - fields[i].x) >= 195 || Math.abs(z - fields[i].z) >= 200) continue
+    if (solid(obstacles[i], u, x, z)) return true
+  }
+  return false
+}
+const clearLine = (u, ax, az, bx, bz, spacing) => {
+  const n = Math.max(1, Math.ceil(Math.hypot(bx - ax, bz - az) / spacing))
+  for (let k = 1; k <= n; k++) {
+    const t = k / n
+    if (solidAt(u, ax + (bx - ax) * t, az + (bz - az) * t)) return false
+  }
+  return true
+}
+const less = (x, y) => (Math.abs(x.f - y.f) > 1e-6 ? x.f < y.f : x.h < y.h)
+const pushOpen = (a, n) => {
+  a.push(n)
+  let k = a.length - 1
+  while (k > 0) {
+    const p = (k - 1) >> 1
+    if (!less(n, a[p])) break
+    a[k] = a[p]
+    k = p
+  }
+  a[k] = n
+}
+const popOpen = (a) => {
+  const top = a[0]
+  const last = a.pop()
+  if (a.length) {
+    let k = 0
+    for (;;) {
+      let c = k * 2 + 1
+      if (c >= a.length) break
+      if (c + 1 < a.length && less(a[c + 1], a[c])) c++
+      if (!less(a[c], last)) break
+      a[k] = a[c]
+      k = c
+    }
+    a[k] = last
+  }
+  return top
+}
+const di = [1, -1, 0, 0, 1, 1, -1, -1]
+const dj = [0, 0, 1, -1, 1, -1, 1, -1]
+const SQ2 = Math.SQRT2
+function planGround(u, p) {
+  const d0 = dist(u, p)
+  const step = d0 <= 160 ? 4 : d0 <= 400 ? 6 : d0 <= 900 ? 10 : 16
+  const margin = d0 <= 400 ? 110 : d0 <= 900 ? 140 : 180
+  const maxNodes = d0 <= 400 ? 7000 : d0 <= 900 ? 14000 : 32000
+  let ax = p.x,
+    az = p.z,
+    short = 0
+  if (solidAt(u, ax, az)) {
+    let best = null,
+      bd = Infinity
+    for (let r = 1; r <= 10 && !best; r++)
+      for (let i = -r; i <= r; i++)
+        for (let j = -r; j <= r; j++) {
+          if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue
+          const x = p.x + i * step,
+            z = p.z + j * step
+          if (Math.abs(x) > X || Math.abs(z) > Z || solidAt(u, x, z)) continue
+          const dd = Math.hypot(x - p.x, z - p.z)
+          if (dd < bd) {
+            bd = dd
+            best = { x, z }
+          }
+        }
+    if (!best) return null
+    ax = best.x
+    az = best.z
+    short = bd
+  }
+  const si0 = Math.round((u.x - ax) / step),
+    sj0 = Math.round((u.z - az) / step)
+  let start = null
+  for (let r = 0; r <= 2 && !start; r++) {
+    let bd = Infinity
+    for (let i = -r; i <= r; i++)
+      for (let j = -r; j <= r; j++) {
+        if (Math.max(Math.abs(i), Math.abs(j)) !== r) continue
+        const ci = si0 + i,
+          cj = sj0 + j,
+          x = ax + ci * step,
+          z = az + cj * step
+        if (Math.abs(x) > X || Math.abs(z) > Z || solidAt(u, x, z)) continue
+        const dd = Math.hypot(x - u.x, z - u.z)
+        if (dd >= bd) continue
+        if (!clearLine(u, u.x, u.z, x, z, Math.min(1, step / 3))) continue
+        bd = dd
+        start = { i: ci, j: cj, x, z }
+      }
+  }
+  if (!start) return null
+  const mc = Math.ceil(margin / step)
+  const iMin = Math.min(start.i, 0) - mc,
+    iMax = Math.max(start.i, 0) + mc,
+    jMin = Math.min(start.j, 0) - mc,
+    jMax = Math.max(start.j, 0) + mc
+  const heur = (i, j) => {
+    const dx = Math.abs(i),
+      dy = Math.abs(j)
+    return step * (dx + dy + (SQ2 - 2) * Math.min(dx, dy))
+  }
+  const open = [],
+    seen = new Map()
+  const root = { i: start.i, j: start.j, x: start.x, z: start.z, g: 0, h: heur(start.i, start.j), f: 0, parent: null }
+  root.f = root.h
+  seen.set((root.i + 4096) * 8192 + (root.j + 4096), 0)
+  pushOpen(open, root)
+  const edgeSpacing = Math.min(1.2, step / 3)
+  let goal = null,
+    best = null,
+    bd = Infinity,
+    count = 0
+  while (open.length && count < maxNodes) {
+    const a = popOpen(open)
+    count++
+    const akey = (a.i + 4096) * 8192 + (a.j + 4096)
+    if (a.g > (seen.get(akey) ?? Infinity)) continue
+    const dd = Math.hypot(a.x - p.x, a.z - p.z)
+    if (dd < bd) {
+      bd = dd
+      best = a
+    }
+    if (a.i === 0 && a.j === 0) {
+      goal = a
+      break
+    }
+    for (let k = 0; k < 8; k++) {
+      const ni = a.i + di[k],
+        nj = a.j + dj[k]
+      if (ni < iMin || ni > iMax || nj < jMin || nj > jMax) continue
+      const x = ax + ni * step,
+        z = az + nj * step
+      if (Math.abs(x) > X || Math.abs(z) > Z || solidAt(u, x, z)) continue
+      if (!clearLine(u, a.x, a.z, x, z, edgeSpacing)) continue
+      const nk = (ni + 4096) * 8192 + (nj + 4096)
+      const ng = a.g + step * (k >= 4 ? SQ2 : 1)
+      if (ng >= (seen.get(nk) ?? Infinity)) continue
+      seen.set(nk, ng)
+      const h = heur(ni, nj)
+      pushOpen(open, { i: ni, j: nj, x, z, g: ng, h, f: ng + h, parent: a })
+    }
+  }
+  const end = goal || (best && best !== root && bd < d0 - 0.6 ? best : null)
+  if (!end) return null
+  const pts = []
+  let cur = end
+  while (cur && cur !== root) {
+    pts.push({ x: cur.x, z: cur.z })
+    cur = cur.parent
+  }
+  if (Math.hypot(root.x - u.x, root.z - u.z) > 0.6) pts.push({ x: root.x, z: root.z })
+  pts.reverse()
+  const smooth = []
+  let anchorX = u.x,
+    anchorZ = u.z,
+    from = 0
+  while (from < pts.length) {
+    let take = pts.length - 1
+    while (take > from && !clearLine(u, anchorX, anchorZ, pts[take].x, pts[take].z, 0.8)) take--
+    const q = pts[take]
+    smooth.push(q)
+    anchorX = q.x
+    anchorZ = q.z
+    from = take + 1
+  }
+  if (!goal) short = Math.max(short, Math.hypot(end.x - p.x, end.z - p.z))
+  return { pts: smooth, short }
 }
 const groundAir = (u) =>
   !u.dead &&
@@ -194,6 +377,9 @@ export function drive(u, p, speed, dt) {
     c.path = null
     c.stuck = 0
     c.squeeze = false
+    c.planned = false
+    c.planShort = 0
+    c.target = null
     return true
   }
   if (u.mode === 'road') {
@@ -209,28 +395,68 @@ export function drive(u, p, speed, dt) {
         return false
       }
   }
-  if (c.path?.length && dist(c.goal, p) > 3) {
+  const canPlan = u.mode !== 'raid' && u.mode !== 'road'
+  const changed = !c.target || Math.hypot(c.target.x - p.x, c.target.z - p.z) > 3
+  if (changed) {
+    if (c.target && c.path?.length) {
+      c.path = []
+      c.squeeze = false
+    }
+    c.target = { x: p.x, z: p.z }
+    c.planned = false
+    c.planShort = 0
+    if (canPlan && d > 6 && !clearLine(u, u.x, u.z, p.x, p.z, 1.2)) {
+      const plan = planGround(u, p)
+      if (plan && plan.pts.length) {
+        c.path = plan.pts.reverse()
+        c.goal = { x: p.x, z: p.z }
+        c.planned = true
+        c.planShort = plan.short
+      }
+    }
+  } else if (c.path?.length && dist(c.goal, p) > 3) {
     c.path = []
     c.squeeze = false
   }
   if (c.path?.length && dist(u, c.path.at(-1)) < 0.6) c.path.pop()
   if (c.cool > 0) c.cool -= dt
   if (c.stuck > 1.25) {
-    if (blocks && u.mode !== 'raid' && u.mode !== 'road' && !(c.cool > 0)) {
-      detour(u, p, c, blocks, false)
-      c.squeeze = false
-      if (!c.path.length) {
-        detour(u, p, c, blocks, true)
-        c.squeeze = c.path.length > 0
+    if (u.mode !== 'raid' && u.mode !== 'road' && !(c.cool > 0)) {
+      c.planned = false
+      c.planShort = 0
+      if (blocks) {
+        detour(u, p, c, blocks, false)
+        c.squeeze = false
+        if (!c.path.length) {
+          detour(u, p, c, blocks, true)
+          c.squeeze = c.path.length > 0
+        }
+      }
+      if (canPlan && !c.path?.length) {
+        const plan = planGround(u, p)
+        if (plan && plan.pts.length) {
+          c.path = plan.pts.reverse()
+          c.goal = { x: p.x, z: p.z }
+          c.planned = true
+          c.planShort = plan.short
+          c.squeeze = false
+        }
       }
       c.cool = 3.8 + (u.id % 5)
     }
     c.side *= -1
     c.stuck = 0
   }
+  if (c.planned && !c.path?.length && c.planShort > 0.05 && d <= c.planShort + 0.8) {
+    u.v = 0
+    c.stuck = 0
+    if ((u.mode === 'job' || u.mode === 'return') && d > 4.5) return false
+    return true
+  }
   const to = c.path?.at(-1) || p
   const theta = Math.atan2(to.z - u.z, to.x - u.x),
     step = Math.min(speed * dt, d)
+  const toD = Math.hypot(to.x - u.x, to.z - u.z)
   if (!blocks && !near.length && d <= speed * dt) {
     u.x = p.x
     u.z = p.z
@@ -262,7 +488,7 @@ export function drive(u, p, speed, dt) {
       }
     }
     if (hit) continue
-    const progress = d - Math.hypot(x - p.x, z - p.z)
+    const progress = toD - Math.hypot(to.x - x, to.z - z)
     c.stuck = progress < step * 0.35 ? c.stuck + dt : Math.max(0, c.stuck - dt * 0.35)
     if (diff && Math.abs(diff) > 1 && wall && !c.path?.length) c.stuck += dt
     u.h += clamp(Math.atan2(Math.sin(h - u.h), Math.cos(h - u.h)), -dt * 4, dt * 4)
@@ -277,10 +503,13 @@ export function drive(u, p, speed, dt) {
       Math.abs(diff) > 1
     )
       return true
-    if (progress >= d - 0.001) {
+    if (to === p && progress >= d - 0.001) {
       c.path = null
       c.stuck = 0
       c.squeeze = false
+      c.planned = false
+      c.planShort = 0
+      c.target = null
       return true
     }
     return false

@@ -2,9 +2,13 @@ import { fields, point, dist, clamp, X, Z, sections } from './map.js'
 import { spend, empty } from './stores.js'
 import { profile } from './theater.js'
 import { beginBurst } from './pulses.js'
+import { airborne } from './motion.js'
 
 // Reserve animation slots per game actor, across incidents. Rebuilding
 // from the running actions also handles loads and disappearing units.
+const groundedAir = (u) =>
+  !!u && u.kind === 'air' && !u.dead && !u.gone && u.mode !== 'waiting' && u.mode !== 'cargo' && !airborne(u)
+
 export function beginActions(w) {
   w.actions = new Map()
   for (const c of w.s.clips) {
@@ -248,7 +252,7 @@ function pose(world, u, dt) {
   if (Math.abs(delta) > 0.11 || Math.abs(tilt - u.tilt) > 0.12 || u.cool > s.t) return
   if (!bookAction(world, u, v)) return
   u.task = u.role === 'flak' ? '连续曳光' : '阵地值勤'
-  if (u.role === 'flak' || (u.role === 'guard' && v.kind === 'ground')) {
+  if (u.role === 'flak' || (u.role === 'guard' && (v.kind === 'ground' || groundedAir(v)))) {
     if (u.burst) return
     beginBurst(world, u, v)
     u.cool = s.t + (u.role === 'flak' ? 0.15 : 2.6)

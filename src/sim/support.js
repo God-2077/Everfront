@@ -122,6 +122,23 @@ export function dropService(w, u) {
   delete u.service
   delete u.waitFor
 }
+export function emergencyRelease(w, u) {
+  if (!u || u.dead || u.gone || u.kind !== 'air' || u.mode !== 'parked' || u.y > 0.01) return false
+  const j = u.service
+  if (j && (j.bay || j.type === 'hangar' || j.type === 'shop')) return false
+  const waiting = u.waitFor === 'fueler' || u.waitFor === 'ammo'
+  const serviced = j && (j.type === 'fueler' || j.type === 'ammo')
+  if (!waiting && !serviced) return false
+  if (j?.driver) {
+    const d = w.byId?.get(j.driver)
+    if (d && !d.dead) back(d)
+  }
+  delete u.service
+  delete u.waitFor
+  delete u.requestAt
+  delete u.needHome
+  return true
+}
 function assess(w, u) {
   if (u.dead || u.mode === 'waiting' || u.mode === 'cargo') return
   if (u.enemy) {

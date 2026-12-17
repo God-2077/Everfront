@@ -14,6 +14,7 @@ import {
   Z,
 } from './map.js'
 import {
+  airborne,
   airPace,
   canLaunch,
   circle,
@@ -40,7 +41,7 @@ import { castArc, castBomb, cueMount, passTraffic, beginActions, availableAction
 import { carrierType } from './airlift.js'
 import { border, castRole, choreograph, reportSource, profile, sides } from './theater.js'
 import { waves, updateControl, highPatrol, levelsOfPressure, composition, space } from './campaign.js'
-import { planServices } from './support.js'
+import { planServices, emergencyRelease } from './support.js'
 import { Logistics } from './logistics.js'
 
 export const raidNames = { air: '空中袭扰', ground: '地面来袭', mixed: '联合来袭' }
@@ -90,6 +91,15 @@ function neighborhoods(units) {
     return nearby
   }
 }
+const groundedAir = (u) =>
+  !!u &&
+  u.kind === 'air' &&
+  !u.dead &&
+  !u.gone &&
+  u.mode !== 'waiting' &&
+  u.mode !== 'cargo' &&
+  !airborne(u)
+const surface = (u) => !!u && (u.kind === 'ground' || groundedAir(u))
 const fighters = ['f16', 'f15', 'f22', 'f35']
 const duties = ['追击', '缠斗', '规避', '脱离', '僚机掩护']
 export class Director extends Logistics {
@@ -236,6 +246,65 @@ export class Director extends Logistics {
     if (b.occupied) return
     this.supply(i, b)
     if (!s.settings.autoFlight || s.recall) return
+    const urgent = inbound
+      .filter((r) => r.close || (r.approaching && r.strength >= 8))
+      .sort((a, c) => Number(c.close) - Number(a.close) || c.strength - a.strength)
+    if (urgent.length && this.operable(i)) {
+      const pool = air.filter(
+        (u) =>
+          !u.dead &&
+          !u.enemy &&
+          !u.manual &&
+          !u.order &&
+          !u.lift &&
+          !u.assignment &&
+          !u.receiver &&
+          !u.refuel &&
+          !u.heli &&
+          !u.back &&
+          u.mode === 'parked' &&
+          (u.y ?? 0) <= 0.01 &&
+          (u.waitFor === 'fueler' ||
+            u.waitFor === 'ammo' ||
+            u.service?.type === 'fueler' ||
+            u.service?.type === 'ammo'),
+      )
+      const used = new Set()
+      const ready = []
+      for (const r of urgent) {
+        const want = clamp(Math.ceil(r.strength / 2), 2, 6)
+        const pts = pool
+          .filter(
+            (u) =>
+              !used.has(u.id) &&
+              this.capable(u, r) &&
+              (u.fuel ?? 0) >= (u.tank ?? 0) * 0.3 &&
+              (u.hp ?? 0) >= (u.maxHp ?? 100) * 0.32 &&
+              (u.arcs || 0) + (u.rounds || 0) + (u.bombs || 0) >= 1 &&
+              (u.waitFor === 'fueler' || u.service?.type === 'fueler'
+                ? (b.fuel ?? 0) >= 100
+                : (b.ammo ?? 0) >= 60),
+          )
+          .sort((a, c) => {
+            const sa = (a.fuel ?? 0) / (a.tank || 1) + (a.hp ?? 0) / (a.maxHp ?? 100)
+            const sc = (c.fuel ?? 0) / (c.tank || 1) + (c.hp ?? 0) / (c.maxHp ?? 100)
+            return sc - sa || a.id - c.id
+          })
+        let chosen = 0
+        for (const u of pts) {
+          if (chosen >= want) break
+          if (!emergencyRelease(this, u) || !canLaunch(u)) continue
+          used.add(u.id)
+          ready.push(u)
+          chosen++
+        }
+      }
+      for (let j = 0; j < ready.length; j += 4) {
+        const team = ready.slice(j, j + 4)
+        this.launch(team, this.zone(i))
+        for (const u of team) u.cover = i
+      }
+    }
     for (const u of air) {
       if (u.mode !== 'home' || u.needHome || u.manual || !(b.grounded || danger) || u.manualReturn) continue
       const raid = inbound.find((r) => this.capable(u, r))
@@ -547,6 +616,7 @@ export class Director extends Logistics {
     passTraffic(this, r, foe)
     const wing = allies.filter((u) => u.contact === r.id || (u.manual && u.mode === 'flight' && !u.back))
     const crew = allies.filter((u) => u.kind === 'ground')
+    const surfaceTargets = crew.concat(allies.filter(groundedAir))
     const nearBase = fields[r.target]
     const clash = (u, t, power) => {
       if (!t || u.service || u.waitFor || u.dead || t.dead || s.t < u.cool || u.burst || !profile(u).reach)
@@ -607,7 +677,8 @@ export class Director extends Logistics {
       if (!['flak', 'shield', 'guard'].includes(u.role) || u.cool > s.t) continue
       const target = next(
         nearFoes(u).filter(
-          (t) => !t.dead && availableAction(this, u, t) && t.kind === (u.role === 'guard' ? 'ground' : 'air'),
+          (t) =>
+            !t.dead && availableAction(this, u, t) && (u.role === 'guard' ? surface(t) : t.kind === 'air'),
         ),
         u,
       )
@@ -642,16 +713,21 @@ export class Director extends Logistics {
         nearby.filter(
           (a) =>
             !a.dead &&
-            a.mode === 'flight' &&
+            (a.mode === 'flight' || groundedAir(a)) &&
             availableAction(this, u, a) &&
             (!u.bomberEscort || (guardPlane && dist(a, guardPlane) < 700)) &&
-            (a.manual || u.manual || a.contact === r.id || a.id === r.victim || u.kind === 'ground'),
+            (a.manual ||
+              u.manual ||
+              a.contact === r.id ||
+              a.id === r.victim ||
+              u.kind === 'ground' ||
+              groundedAir(a)),
         ),
         u,
       )
       const road = sections[r.section]
       const goal = next(
-        (board ? nearby : crew).filter((v) => v.kind === 'ground' && !v.dead && availableAction(this, u, v)),
+        (board ? nearby : surfaceTargets).filter((v) => surface(v) && !v.dead && availableAction(this, u, v)),
         u,
       )
       const site =
@@ -690,7 +766,7 @@ export class Director extends Logistics {
             dist(u, site) < profile(u).reach &&
             (!goal || dist(u, goal) >= profile(u).reach || this.rand() < 0.5)
               ? site
-              : goal && dist(u, goal) < profile(u).reach
+              : goal && goal.kind !== 'air' && dist(u, goal) < profile(u).reach
                 ? goal
                 : null)
           : null
