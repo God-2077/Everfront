@@ -61,11 +61,16 @@ export const depotKind = { ammo: 'store', fueler: 'fuel', maint: 'shop' }
 // A booking is not physical servicing. Guns and launchers are safe to operate until crews connect.
 export function weaponBlocked(u) {
   if (!u.service && !u.waitFor) return false
-  return !(
-    ['flak', 'shield', 'battery'].includes(u.role) &&
-    (u.waitFor || u.service?.type) === 'ammo' &&
-    (!u.service || u.service.stage === 'travel')
-  )
+  const type = u.service?.type ?? u.waitFor
+  const mobile = u.role === 'flak' || u.role === 'shield'
+  if (mobile && type === 'shop') {
+    // Keep the turret live outside the workshop. Entry, work and exit
+    // all take place inside the protected bay.
+    return !!u.service && !['approach', 'home'].includes(u.service.stage)
+  }
+  if ((mobile || u.role === 'battery') && type === 'ammo')
+    return !!u.service && u.service.stage !== 'travel'
+  return true
 }
 export function spend(u, key) {
   if (u[key] === undefined) provision(u)

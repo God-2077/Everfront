@@ -3,7 +3,7 @@ import { dropService } from './support.js'
 import { outOfService } from './stores.js'
 import { releaseMember } from './formations.js'
 import { Airlift, carrierType } from './airlift.js'
-import { groundPace, fields, layout, labels, roads, sections, nodes, route, dist } from './map.js'
+import { groundPace, fields, layout, labels, roads, sections, nodes, route, dist, defensePostRole } from './map.js'
 import { canLaunch, setRoad, release, slotPos } from './motion.js'
 export const defenseVehicle = (u) => u.role === 'shield' || u.role === 'flak'
 const origin = (kind) => (kind === 'ground' ? 'pads' : 'stands')
@@ -246,7 +246,10 @@ export class Logistics extends Airlift {
       (u) =>
         !u.dead && !u.escort && !u.enemy && !u.staff && u.kind === 'ground' && (u.dest ?? u.base) === base,
     )
-    const missing = layout[base].posts + 1 - ground.filter(defenseVehicle).length
+    // Include vehicles in transit when balancing incoming air defences.
+    let guns = ground.filter((g) => g.role === 'flak').length
+    let missiles = ground.filter((g) => g.role === 'shield').length
+    const minimumDefenses = layout[base].posts + 1
     const booked = s.units.filter((u) => u.external && u.order && !u.dead && u.kind === kind).length
     const replacements = s.lost
       .filter((l) => l.kind === kind)
@@ -259,27 +262,22 @@ export class Logistics extends Airlift {
         ((ticket?.heli && this.vacant(base, kind, true).length) || !this.vacant(base, kind).length)
       const slot = this.vacant(base, kind, !!heli)[0]
       if (external) {
-        let role = air
-          ? heli
-            ? 'uh60'
-            : ticket && !ticket.heli
-              ? ticket.role
-              : ['f16', 'a10', 'f35'][i % 3]
-          : rescue
-            ? 'engineer'
-            : i === 0 && (!ground.some((g) => g.role === 'engineer') || s.health[base + 8] === 0)
-              ? 'engineer'
-              : missing > i
-                ? i % 2
-                  ? 'flak'
-                  : 'shield'
-                : n === 1
-                  ? ticket?.role || 'shield'
-                  : ['truck', 'engineer', 'flak', 'shield'][i % 4]
-        if (auto && air && !heli && ticket?.role !== 'e3' && s.bases[base].threat)
-          role = ['f35', 'f15'][i % 2]
-        if (auto && !air && !rescue && s.bases[base].threat && i > 0 && i >= missing)
-          role = i % 2 ? 'guard' : 'flak'
+        let role
+        if (air) {
+          role = heli ? 'uh60' : ticket && !ticket.heli ? ticket.role : ['f16', 'a10', 'f35'][i % 3]
+          if (auto && !heli && ticket?.role !== 'e3' && s.bases[base].threat)
+            role = ['f35', 'f15'][i % 2]
+        } else if (rescue || (i === 0 && (!ground.some((g) => g.role === 'engineer') || s.health[base + 8] === 0))) {
+          role = 'engineer'
+        } else {
+          const defense = guns < missiles ? 'flak' : 'shield'
+          if (guns + missiles < minimumDefenses) role = defense
+          else if (auto && s.bases[base].threat && i > 0) role = i % 2 ? 'guard' : defense
+          else if (n === 1) role = ticket && !defenseVehicle(ticket) ? ticket.role : defense
+          else role = ['truck', 'engineer', defense, defense][i % 4]
+          if (role === 'flak') guns++
+          if (role === 'shield') missiles++
+        }
         const u = this.make(base, kind, slot, role)
         const start = nodes[entry]
         Object.assign(u, {
@@ -560,9 +558,10 @@ export class Logistics extends Airlift {
       )
     // Move a real reserve, leaving its previous position empty.
     for (const slot of gaps()) {
-      const g = ground.find(
+      const reserves = ground.filter(
         (g) => !g.manual && !outOfService(g) && g.mode === 'idle' && defenseVehicle(g) && g.slot >= posts,
       )
+      const g = reserves.find((v) => v.role === defensePostRole(i, slot)) || reserves[0]
       if (!g) break
       const occupied = ground.find((other) => other.slot === slot)
       if (occupied) {

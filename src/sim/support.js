@@ -1,6 +1,6 @@
 import { unpair, rendezvousFuel } from './docking.js'
 import { fields, layout, dist, point, nodes, clamp } from './map.js'
-import { provision, empty, lowAmmo, needFuel, depotKind } from './stores.js'
+import { provision, empty, lowAmmo, needFuel, depotKind, weaponBlocked } from './stores.js'
 import { move, slotPos, along, taxiPath, canLaunch } from './motion.js'
 import { withdrawal } from './campaign.js'
 const roles = ['fueler', 'ammo', 'maint']
@@ -66,9 +66,10 @@ function addJob(w, u, type) {
   if (!u.waitFor) {
     u.waitFor = type
     u.requestAt = w.s.t
-    if (type !== 'ammo' || !['shield', 'flak', 'battery'].includes(u.role)) {
+    if (weaponBlocked(u)) {
       delete u.track
       delete u.burst
+      u.trackingUntil = 0
     }
   }
 }
@@ -274,8 +275,8 @@ function planStation(w, i, b) {
         .sort((a, b) => dist(u, a) - dist(u, b))[0]
       if (!bay) continue
       used.add(bay.id)
-      u.service = { bay: bay.id, type, stage: 'approach', start: u.hp }
       u.task = '前往' + bay.name
+      u.service = { bay: bay.id, type, stage: 'approach', start: u.hp, text: u.task }
     } else {
       const d = drivers
         .filter(
@@ -449,7 +450,10 @@ function bayWork(w, u, j, dt) {
     return done
   }
   if (j.stage === 'approach') {
-    if (traverse(entry, air ? 4.5 : 5)) j.stage = 'enter'
+    if (traverse(entry, air ? 4.5 : 5)) {
+      j.stage = 'enter'
+      j.text = air ? '进入机库' : '驶入维修厂'
+    }
   } else if (j.stage === 'enter') {
     if ((p.door || 0) > 0.94 && move(u, p, 2.4, dt)) j.stage = 'work'
   } else if (j.stage === 'work') {

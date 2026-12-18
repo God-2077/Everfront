@@ -300,6 +300,12 @@ export const labels = {
   ammo: '弹药车',
   maint: '机务车',
 }
+// Keep both weapons distributed around the perimeter and in the reserve.
+const mainGuns = new Set([0, 2, 5, 7, 9, 11, 15, 17, 18, 20])
+export function defensePostRole(base, slot) {
+  const gun = base === 0 ? mainGuns.has(slot) : slot === 1 || slot === 2
+  return gun ? 'flak' : 'shield'
+}
 export function sector(i) {
   const b = fields[i],
     main = i === 0
@@ -353,7 +359,8 @@ export function sector(i) {
       [-12, 35],
       [-2, -50],
       [48, -32],
-      [-56, -16],
+      // Leave the west stands' shared maintenance aisle at z = -15 clear.
+      [-66, -24],
       [52, 15],
       [-12, 61],
       [30, -52],

@@ -13,6 +13,7 @@ import {
   groundPace,
   roadCost,
   fields,
+  defensePostRole,
   labels,
   layout,
   itineraries,
@@ -161,6 +162,15 @@ export class Region extends Director {
         }
       while (s.health.length < sections.length) s.health.push(2)
       s.settings = { ...settings, ...s.settings }
+      // An existing west-apron guard drives to its new post. Service and
+      // player orders retain priority, and all later returns use slotPos.
+      if ((s.fleetRevision ?? 0) < 2) {
+        for (const u of s.units) {
+          if (u.enemy || u.dead || u.staff || u.escort || u.order || u.manual || u.kind !== 'ground') continue
+          if (u.base === 0 && u.slot === 3 && u.mode === 'idle' && dist(u, slotPos(u)) > 0.5)
+            u.mode = 'parking'
+        }
+      }
       if (!s.fleetRevision)
         for (const u of s.units) {
           if (!u.dead && !u.enemy && !u.order && u.role === 'shield' && [2, 9, 15].includes(u.slot)) {
@@ -242,10 +252,10 @@ export class Region extends Director {
             'ground',
             j,
             j < L.posts
-              ? [2, 9, 15, 18, 20].includes(j)
-                ? 'flak'
-                : 'shield'
-              : ['engineer', 'shield', 'truck', 'guard'][(j - L.posts) % 4],
+              ? defensePostRole(i, j)
+              : ['engineer', 'shield', 'truck', 'guard', 'engineer', 'flak', 'truck', 'guard'][
+                  (j - L.posts) % 8
+                ],
           )
         const wing = ++s.seq
         this.assigned(i, 'air')
@@ -275,7 +285,7 @@ export class Region extends Director {
       this.log('五座基地联网 · 5 支远巡编队在空', 'air')
     }
     initSupport(this)
-    s.fleetRevision = 1
+    s.fleetRevision = 2
     this.reindex()
     beginActions(this)
   }
@@ -338,7 +348,7 @@ export class Region extends Director {
       cool: 0,
       v: 0,
       h: air && !heli ? -Math.PI / 2 : 0,
-      reserve: role === 'shield' && slot >= layout[base].posts,
+      reserve: (role === 'shield' || role === 'flak') && slot >= layout[base].posts,
     }
     const p = slotPos(u)
     Object.assign(u, point(p.x, p.z))
