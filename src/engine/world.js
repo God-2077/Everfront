@@ -3,6 +3,7 @@
 const RT = () => T;
 const AUD = { armed: false, fighting: false, heavy: 0 };
 const storageKey = 'everfront.region.3';
+const saveKeys = [storageKey, 'everfront.world.1'];
 const defaults = {
   distance: 'far',
   pressure: 1,
@@ -58,14 +59,17 @@ function setupWorld() {
   try {
     const saved = localStorage.getItem(storageKey);
     const raw = JSON.parse(saved);
-    if (raw?.bases?.length === mapSim.fields.length && Array.isArray(raw.units)) {
+    if (
+      raw?.version === mapSim.saveVersion &&
+      raw?.bases?.length === mapSim.fields.length &&
+      Array.isArray(raw.units)
+    ) {
       world = new mapSim.Region(settings, raw);
       world.validate();
       settings = world.s.settings;
     } else {
       if (saved !== null) saveBlocked = true;
-      const legacy = JSON.parse(localStorage.getItem('everfront.world.1'));
-      if (legacy?.settings) Object.assign(settings, legacy.settings);
+      if (localStorage.getItem('everfront.world.1') !== null) saveBlocked = true;
     }
   } catch {
     world = null;

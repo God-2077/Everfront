@@ -355,22 +355,36 @@ function buildBase() {
   buildRoads(g);
   // --- shelters, hangars, tower, radar, buildings
   const P = PARKING;
-  for (const s of P.shelters) dyn.push(...buildShelter(g, s, win));
-  for (const s of P.hangars) dyn.push(...buildHangar(g, s, win));
-  const tower = buildTower(g, -7, -31, win);
-  const radar = buildRadar(g, 16, -36); dyn.push(radar);
-  buildBuilding(g, -24, -32, 8, 3.6, 1.8, win); buildBuilding(g, -24, -38, 8, 3.6, 1.8, win);   // ops, squadron buildings
+  const allSites=mapSim.layout[0].sites;
+  const sites=allSites.slice(allSites.findIndex(p=>p.name==='机堡 1'));
+  let first = g.children.length;
+  const bind = site => { isolateStructure(g,dyn,site,first); first=g.children.length; };
+  for (const [i,s] of P.shelters.entries()) {dyn.push(...buildShelter(g,s,win)); bind(sites[i]);}
+  for (const s of P.hangars) {
+    dyn.push(...buildHangar(g,s,win));
+    // Only the two repair hangars have a damage state. The two small
+    // shelters must never borrow the tower or service building's pivot.
+    bind(allSites.find(p=>p.kind==='hangar' && p.x===s.x && p.z===s.z));
+  }
+  const tower = buildTower(g, -7, -31, win); bind(sites[7]);
+  const radar = buildRadar(g, 16, -36); dyn.push(radar); bind(sites.find(p=>p.kind==="radar"));
+  buildBuilding(g, -24, -32, 8, 3.6, 1.8, win); buildBuilding(g, -24, -38, 8, 3.6, 1.8, win);
+  bind(sites[8]);
   buildBuilding(g, 4, -34, 6, 3.4, 2.6, win); buildBuilding(g, 30, -32.5, 5, 4, 1.8, win);
   buildBuilding(g, 52, 32, 10, 3.6, 2.2, win, 0.5, 0x8a8370); buildBuilding(g, 40, 42, 10, 3.6, 2.2, win, 0.5, 0x8a8370);   // barracks
+  first=g.children.length;
   buildBuilding(g, BL.fireStation[0], BL.fireStation[1], BL.fireStation[2], BL.fireStation[3], 2.0, win, 0, 0x9a6a5a);   // fire station
   GARAGE_DOORS.length = 0;
   GARAGE_DOORS.push(...rollDoors(g, ...BL.fireStation, 'n', 3, 1.7, 1.5, 2, 0x8a2a20, 1));    // its doors, onto the south runway (FIRE_DOORS)
+  bind(sites[10]);
   for (const G of BL.garages) GARAGE_DOORS.push(...buildGarage(g, G, win));
+  first=g.children.length;
   for (const [x, z] of BL.fuel) { obstacle(g, x, z, BL.FUEL_R * 2, BL.FUEL_R * 2, 2.12, 0, roundRoof(x, z, BL.FUEL_R, 2.12)); cyl(g, BL.FUEL_R - 0.05, BL.FUEL_R - 0.05, 2.0, 12, 0xd8d8d0, x, 1.0, z); cyl(g, BL.FUEL_R, BL.FUEL_R, 0.12, 12, ROOF_MAT, x, 2.06, z); }   // fuel farm
+  bind(sites[9]);
   // --- fence, guard towers, gate road
   // The regional perimeter replaces the old fence through the expanded aprons.
   const guards = [];
-  for (const [x,z] of [[-141,-182],[165,-182],[165,136],[-141,136]]) guards.push(buildGuardTower(g,x,z,Math.atan2(-z,x)));
+  for (const [x,z] of [[-141,-248],[220,-248],[220,136],[-141,136]]) guards.push(buildGuardTower(g,x,z,Math.atan2(-z,x)));
   // The regional engine owns every movable vehicle, so the baked vehicles and the
   // enemy-column road stub are omitted here. The base keeps its buildings, lights
   // and airfield geometry.

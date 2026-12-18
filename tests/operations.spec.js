@@ -226,7 +226,7 @@ test('all five maintenance queues drain after simultaneous damage to every groun
   const w = new Region({ autoSupply: false, autoFlight: false, pressure: 0 }, null, 401)
   const cars = w.s.units.filter((u) => u.kind === 'ground')
   const group = cars.filter((u) => !u.staff)
-  expect(group).toHaveLength(68)
+  expect(group).toHaveLength(88)
   for (const u of group) Object.assign(u, { hp: 75, fuel: 23, rounds: 0, arcs: 0 })
   let gap = Infinity
   for (let second = 0; second < 2700; second++) {

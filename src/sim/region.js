@@ -6,7 +6,7 @@ import { provision, consume } from './stores.js'
 import { Traffic } from './streets.js'
 import { issue, manualMove } from './orders.js'
 export { progress, issue }
-export { outerLane } from './map.js'
+export { outerLane, eastTaxi } from './map.js'
 export { commandsFor } from './orders.js'
 import {
   sections,
@@ -34,6 +34,7 @@ import { profile } from './theater.js'
 import { stepBeats, beginActions } from './beats.js'
 import { AirTraffic } from './traffic.js'
 import { Director, raidNames } from './director.js'
+export { exportable } from './regional.js'
 export { space, types, levelsOfPressure } from './campaign.js'
 export { profile, sides, coverage } from './theater.js'
 export { responseName } from './formations.js'
@@ -93,6 +94,11 @@ const modes = {
   wreck: '残骸',
   fall: '坠落',
 }
+export const saveVersion = 5
+export const strength = [
+  { air: 76, ground: 52 },
+  ...Array.from({ length: 4 }, () => ({ air: 10, ground: 9 })),
+]
 export class Region extends Director {
   constructor(settings, saved = null, seed = 3701) {
     super()
@@ -104,7 +110,9 @@ export class Region extends Director {
     this.opponents = new Map()
     this.byId = new Map()
     this.raidIndex = new Map()
+    if (saved && saved.version !== saveVersion) throw Error('incompatible save')
     this.s = saved || {
+      version: saveVersion,
       seq: 0,
       t: 0,
       seed,
@@ -163,7 +171,7 @@ export class Region extends Director {
     }
     if (!saved) {
       for (const [i, L] of layout.entries()) {
-        const goal = { air: i ? 10 : 60, ground: i ? 8 : 36 }
+        const goal = { ...strength[i] }
         s.bases.push({
           goal,
           threat: 0,
@@ -210,13 +218,31 @@ export class Region extends Director {
         group.forEach((role, k) => this.make(i, 'air', !i && k >= 39 ? k + 6 : k, role))
         for (let j = 0; j < (i ? 1 : 10); j++)
           this.make(i, 'air', (i ? 14 : 63) + j, ['uh60', 'ah64', 'uh1'][j % 3])
+        if (!i) {
+          for (const [j, role] of [
+            'c17',
+            'c130',
+            'c17',
+            'e3',
+            'kc46',
+            'f15',
+            'f22',
+            'f35',
+            'a10',
+            'f16',
+            'f15',
+            'f35',
+          ].entries())
+            this.make(0, 'air', 75 + j, role)
+          for (let j = 0; j < 4; j++) this.make(0, 'air', 91 + j, 'uh60')
+        }
         for (let j = 0; j < goal.ground; j++)
           this.make(
             i,
             'ground',
             j,
             j < L.posts
-              ? [2, 9, 15].includes(j)
+              ? [2, 9, 15, 18, 20].includes(j)
                 ? 'flak'
                 : 'shield'
               : ['engineer', 'shield', 'truck', 'guard'][(j - L.posts) % 4],
@@ -245,7 +271,7 @@ export class Region extends Director {
             })
           })
       }
-      this.log('松岭五条跑道就绪 · 南北港开放', 'ok')
+      this.log('松岭六条跑道就绪 · 北翼运输区开放', 'ok')
       this.log('五座基地联网 · 5 支远巡编队在空', 'air')
     }
     initSupport(this)
@@ -362,7 +388,12 @@ export class Region extends Director {
         if (!this.responses.has(u.wing)) this.responses.set(u.wing, [])
         this.responses.get(u.wing).push(u)
       }
-      if (['taxi', 'roll', 'taxiIn', 'liftRoll', 'loadTaxi', 'road'].includes(u.mode)) this.traffic.push(u)
+      if (
+        ['taxi', 'roll', 'taxiIn', 'liftRoll', 'loadTaxi', 'road', 'approach', 'liftFinal', 'final'].includes(
+          u.mode,
+        )
+      )
+        this.traffic.push(u)
       if (u.contact && u.mode === 'flight') this.opponents.set(u.contact, u)
       if (
         u.wing &&
@@ -403,7 +434,7 @@ export class Region extends Director {
       }
       if (u.mode === 'waiting') {
         if (u.at > s.t || (u.kind === 'ground' && !this.streets.admit(u))) continue
-        if (u.kind === 'air') u.mode = u.enemy ? 'flight' : 'inbound'
+        if (u.kind === 'air') u.mode = u.lift ? 'liftCruise' : u.enemy ? 'flight' : 'inbound'
         else if (u.crossCountry) u.mode = 'raid'
         else setRoad(u, u.entry, u.base)
       }
@@ -455,7 +486,7 @@ export class Region extends Director {
   orderInfo(o) {
     const { s } = this
     const units = s.units.filter((u) => u.order === o.id)
-    const transport = o.transport && s.units.find((u) => u.id === o.transport)
+    const transport = o.transport && units.some((g) => g.carrier) && s.units.find((u) => u.id === o.transport)
     const remaining = transport
       ? [this.liftETA(transport)]
       : units.map((u) => {
@@ -464,7 +495,7 @@ export class Region extends Director {
             return (
               delay +
               Math.max(0, (u.visitUntil || u.avoidUntil || 0) - s.t) +
-              Math.max(0, (dist(u, fields[o.base]) - 82) / (110 * profile(u).pace) + 4) +
+              Math.max(0, (dist(u, fields[o.base]) - 82) / ((u.heli ? 76 : 110) * profile(u).pace) + 4) +
               (u.dest != null ? 24 : 0)
             )
           if (u.mode === 'waiting') return delay + this.travel(u.entry, o.base) / profile(u).pace
@@ -499,7 +530,7 @@ export class Region extends Director {
       const count = s.units.filter(
         (u) => !u.dead && !u.enemy && !u.external && !u.staff && u.kind === kind,
       ).length
-      if (count !== { air: 100, ground: 68 }[kind] + s.arrived[kind] - s.casualties[kind])
+      if (count !== strength.reduce((n, b) => n + b[kind], 0) + s.arrived[kind] - s.casualties[kind])
         throw Error('ledger mismatch ' + kind + ' ' + count)
     }
     const slots = new Set()

@@ -1,3 +1,4 @@
+import { regionalPlan, request, exportable } from './regional.js'
 import { dropService } from './support.js'
 import { outOfService } from './stores.js'
 import { releaseMember } from './formations.js'
@@ -113,12 +114,16 @@ export class Logistics extends Airlift {
   requestEngineers(base) {
     const { s } = this
     if (
-      s.recall ||
-      !s.settings.autoFlight ||
-      !this.operable(base, null, true) ||
       !this.vacant(base, 'ground').length ||
-      s.orders.some((o) => o.base === base && o.rescue) ||
-      s.units.some((u) => !u.dead && u.lift?.rescue && u.lift.base === base && u.lift.leg < 2)
+      s.units.some(
+        (u) =>
+          !u.dead &&
+          !u.enemy &&
+          u.order &&
+          u.role === 'engineer' &&
+          (u.dest ?? u.base) === base &&
+          (!u.carrier || this.canReceive(base, carrierType(this.byId.get(u.carrier) || {}))),
+      )
     )
       return
     const damage = s.sites.filter((p) => p.base === base && p.hp < 100).length
@@ -128,39 +133,89 @@ export class Logistics extends Airlift {
     if (!damage || staff.length >= 2 || (staff.length && damage < 3)) return
     const choices = []
     for (const [from, b] of s.bases.entries()) {
-      if (from === base || b.occupied || !this.operable(from)) continue
+      if (from === base || b.occupied || b.threat || b.level >= 4) continue
       const crew = this.available(from, 'ground').filter((v) => v.role === 'engineer')
-      if (crew.length < 2) continue
-      const plane = this.assigned(from, 'air')
-        .filter((u) => canLaunch(u) && u.readyAt <= s.t && u.fuel > u.tank * 0.45 && carrierType(u))
-        .sort((a, b) => Number(a.heli) - Number(b.heli))[0]
-      if (plane)
-        choices.push({
-          from,
-          plane,
-          n: Math.min(2 - staff.length, crew.length - 1),
-          eta: dist(fields[base], fields[from]) / (plane.heli ? 76 : 110),
-        })
+      const surplus = crew.length - (from ? 1 : 3)
+      if (surplus < 1) continue
+      const plane =
+        !s.recall &&
+        s.settings.autoFlight &&
+        this.operable(from) &&
+        this.assigned(from, 'air')
+          .filter(
+            (u) =>
+              canLaunch(u) &&
+              u.readyAt <= s.t &&
+              u.fuel > u.tank * 0.45 &&
+              carrierType(u) &&
+              this.canReceive(base, carrierType(u)),
+          )
+          .sort((a, b) => Number(a.heli) - Number(b.heli))[0]
+      choices.push({
+        from,
+        plane,
+        n: Math.min(2 - staff.length, surplus),
+        eta: plane ? dist(fields[base], fields[from]) / (plane.heli ? 76 : 110) : this.travel(from, base),
+      })
     }
-    const best = choices.sort((a, b) => a.eta - b.eta)[0]
-    if (best) return this.order(base, 'ground', best.n, best.from, true, carrierType(best.plane), best.plane)
+    const best = choices.sort(
+      (a, b) => Number(!!b.plane) - Number(!!a.plane) || b.n - a.n || a.eta - b.eta,
+    )[0]
+    if (best)
+      return this.sendBatch(
+        base,
+        'ground',
+        best.n,
+        best.from,
+        true,
+        best.plane ? carrierType(best.plane) : 'road',
+        best.plane || true,
+      )
+    if (
+      !staff.length &&
+      !s.units.some(
+        (g) =>
+          g.role === 'engineer' &&
+          !g.dead &&
+          !g.enemy &&
+          !g.escort &&
+          g.base === base &&
+          g.external &&
+          !g.carrier,
+      )
+    )
+      return this.sendBatch(
+        base,
+        'ground',
+        1,
+        -1,
+        true,
+        !s.recall && s.settings.autoFlight && this.canReceive(base, 'plane') ? 'plane' : 'road',
+        true,
+      )
   }
-  order(base, kind, amount, from = -1, auto = false, via = 'road', rescue = null) {
+  coordinate() {
+    regionalPlan(this)
+  }
+  order(base, kind, amount, from = -1, auto = false, via = 'road', batch = null) {
+    return request(this, base, kind, amount, from, auto, via, batch)
+  }
+  sendBatch(base, kind, amount, from = -1, auto = false, via = 'road', rescue = null, batch = null) {
     const { s } = this
     if (from === base || !fields[base] || !['ground', 'air'].includes(kind) || (from !== -1 && !fields[from]))
       return
-    const lift = kind === 'ground' && from >= 0 && ['plane', 'heli'].includes(via)
+    const lift = kind === 'ground' && ['plane', 'heli'].includes(via)
     const cross = kind === 'ground' && from >= 0 && via === 'cross'
-    const plane = lift && (rescue || this.carrier(base, from, via))
-    if (lift && !plane) return
-    let n = Math.min(
-      lift ? (plane.heli ? 2 : 3) : auto ? 10 : 6,
-      Math.floor(amount),
-      this.room(base, kind, auto && s.bases[base].level === 5),
-    )
+    let plane = lift && from >= 0 && (rescue || this.carrier(base, from, via))
+    if (lift && from >= 0 && !plane) return
+    let n = Math.min(lift ? (via === 'heli' ? 2 : 3) : 24, Math.floor(amount), this.room(base, kind, true))
     const air = kind === 'air',
       external = from === -1
-    const stock = external ? [] : this.available(from, kind).filter((u) => !rescue || u.role === 'engineer')
+    const stock = external
+      ? []
+      : rescue
+        ? this.available(from, kind).filter((u) => u.role === 'engineer')
+        : exportable(this, from, kind)
     if (!external) n = Math.min(n, stock.length, this.vacant(base, kind).length)
     if (!n || n < 0) return
     const id = ++s.seq,
@@ -173,17 +228,31 @@ export class Logistics extends Airlift {
       ? Math.max(s.t, ...gateBusy.map((u) => u.at + 1.25))
       : s.t + (external ? this.entranceDelay(entry) : 0)
     const o = { id, base, kind, from, auto, total: n, lost: 0, arrived: 0, created: s.t }
+    o.batch = batch ?? id
+    o.command = s.command ?? 0
     if (rescue) o.rescue = true
     s.orders.push(o)
-    if (lift) this.startLift(o, plane)
+    if (lift && external)
+      plane = this.externalLift(
+        o,
+        via,
+        entry,
+        Math.max(s.t, ...gateBusy.map((u) => u.at + 2)),
+        !!s.bases[base].threat && !s.units.some((u) => u.screen && !u.dead && u.base === base),
+      )
+    else if (lift) this.startLift(o, plane)
     if (cross) o.via = 'cross'
-    const ground = this.assigned(base, 'ground')
+    const ground = s.units.filter(
+      (u) =>
+        !u.dead && !u.escort && !u.enemy && !u.staff && u.kind === 'ground' && (u.dest ?? u.base) === base,
+    )
     const missing = layout[base].posts + 1 - ground.filter(defenseVehicle).length
+    const booked = s.units.filter((u) => u.external && u.order && !u.dead && u.kind === kind).length
     const replacements = s.lost
       .filter((l) => l.kind === kind)
       .sort((a, b) => Number(b.base === base) - Number(a.base === base))
     for (let i = 0; i < n; i++) {
-      const ticket = replacements[i]
+      const ticket = replacements[booked + i]
       const heli =
         air &&
         external &&
@@ -196,18 +265,21 @@ export class Logistics extends Airlift {
             : ticket && !ticket.heli
               ? ticket.role
               : ['f16', 'a10', 'f35'][i % 3]
-          : i === 0 && (!ground.some((g) => g.role === 'engineer') || s.health[base + 8] === 0)
+          : rescue
             ? 'engineer'
-            : missing > i
-              ? i % 2
-                ? 'flak'
-                : 'shield'
-              : n === 1
-                ? ticket?.role || 'shield'
-                : ['truck', 'engineer', 'flak', 'shield'][i % 4]
+            : i === 0 && (!ground.some((g) => g.role === 'engineer') || s.health[base + 8] === 0)
+              ? 'engineer'
+              : missing > i
+                ? i % 2
+                  ? 'flak'
+                  : 'shield'
+                : n === 1
+                  ? ticket?.role || 'shield'
+                  : ['truck', 'engineer', 'flak', 'shield'][i % 4]
         if (auto && air && !heli && ticket?.role !== 'e3' && s.bases[base].threat)
           role = ['f35', 'f15'][i % 2]
-        if (auto && !air && s.bases[base].threat && i > 0 && i >= missing) role = i % 2 ? 'guard' : 'flak'
+        if (auto && !air && !rescue && s.bases[base].threat && i > 0 && i >= missing)
+          role = i % 2 ? 'guard' : 'flak'
         const u = this.make(base, kind, slot, role)
         const start = nodes[entry]
         Object.assign(u, {
@@ -219,6 +291,7 @@ export class Logistics extends Airlift {
           rank: i,
           entry,
         })
+        if (lift) Object.assign(u, { mode: 'cargo', carrier: plane.id, y: plane.y, x: plane.x, z: plane.z })
         if (air) {
           u.y = 14 + i
           u.h = Math.atan2(b.z - u.z, b.x - u.x)
@@ -233,7 +306,7 @@ export class Logistics extends Airlift {
         u.cross = cross
       }
     }
-    if (!air && external) {
+    if (!air && external && !lift) {
       // A small delivery still has its own escort. Support vehicles turn round
       // at the gate and leave on the road, without joining the garrison.
       const roles = s.units.filter((u) => u.order === id).map((u) => u.role)
@@ -284,8 +357,8 @@ export class Logistics extends Airlift {
         donor.goal[u.kind] = Math.max(0, donor.goal[u.kind] - 1)
         recipient.goal[u.kind] = Math.min(layout[o.base][origin(u.kind)].length, recipient.goal[u.kind] + 1)
       }
+      if (this.s.bases[o.base].occupied) this.s.bases[o.base].relief++
       if (u.external) {
-        if (this.s.bases[o.base].occupied) this.s.bases[o.base].relief++
         const losses = this.s.lost
         let j = losses.findIndex((l) => l.kind === u.kind && l.base === o.base)
         if (j < 0) j = losses.findIndex((l) => l.kind === u.kind)
@@ -332,7 +405,10 @@ export class Logistics extends Airlift {
       s.lost.push({ name, role, kind, base, heli })
       s.casualties[kind]++
     }
-    if (u.external && !u.escort) s.transitLoss++
+    if (u.external && (!u.escort || u.gate)) {
+      s.transitLoss++
+      s.nextConvoy = Math.min(s.nextConvoy || 0, s.t + 2)
+    }
     this.log(
       u.name + (u.collision ? ' 撞机坠落' : u.order ? ' 途中损失' : u.kind === 'air' ? ' 被击落' : ' 已损毁'),
       u.enemy ? 'ok' : 'warn',
@@ -386,13 +462,16 @@ export class Logistics extends Airlift {
     u.mode = 'return'
     u.path = u.homePath
     u.homePath = null
+    // Let crews take the next job before the first step back to the depot.
+    this.jobs()
   }
   jobs() {
     const { s } = this
     const priority = (t) =>
       (t.kind === 'strip' ? (t.hp === 0 ? 8 : 6) : 0) +
       (t.id === s.priority ? 3 : 0) +
-      (t.base != null ? 1 : 0)
+      (t.base != null ? 1 + (100 - t.hp) / 100 : 0) +
+      (t.hp === 0 ? 1 : 0)
     const tasks = [...sections.filter((r) => s.health[r.i] < 2), ...s.sites.filter((b) => b.hp < 100)]
       .filter((t) => !s.jobs[t.id])
       .sort((a, b) => priority(b) - priority(a))
@@ -410,9 +489,11 @@ export class Logistics extends Airlift {
             !u.manual &&
             !u.service &&
             !u.waitFor &&
-            u.fuel > 0 &&
+            !u.escort &&
+            !u.external &&
+            u.fuel > (road ? u.tank * 0.35 : 1) &&
             u.role === 'engineer' &&
-            u.mode === 'idle',
+            (u.mode === 'idle' || u.mode === 'return' || u.mode === 'parking'),
         )
         .sort((a, b) => dist(a, t.center || t) - dist(b, t.center || t))
       let crew = free.find((u) => possible.includes(u.base))
@@ -423,20 +504,30 @@ export class Logistics extends Airlift {
           !u.escort &&
           u.role === 'engineer' &&
           possible.includes(u.dest ?? u.base) &&
-          (!u.carrier || road || this.operable(t.base, null, true)),
+          (!u.carrier || road || this.canReceive(t.base, carrierType(this.byId.get(u.carrier) || {}))),
       )
       // A neighbouring crew can lend a hand even if there is no vacant slot.
       // Keep its original home, including throughout its return journey.
       if (!crew && !local && s.settings.autoSupply && (road || !this.room(t.base, 'ground'))) {
-        crew = free.find(
-          (u) =>
-            !s.sites.some((p) => p.base === u.base && p.kind === 'strip' && p.hp < 100) &&
-            free.some((v) => v !== u && v.base === u.base),
-        )
+        crew = free
+          .sort((a, b) => Number(!!a.base) - Number(!!b.base))
+          .find(
+            (u) =>
+              !s.sites.some((p) => p.base === u.base && p.kind === 'strip' && p.hp < 100) &&
+              free.some((v) => v !== u && v.base === u.base),
+          )
       }
       if (!crew) continue
       const path = []
-      if (road || !possible.includes(crew.base)) {
+      if (dist(crew, t.center || t) < 220 && (road || crew.mode === 'return')) {
+        const end = t.center || t
+        path.push([
+          end.x,
+          end.z + (road ? 1.6 : t.kind === 'strip' ? 4.6 : t.base && end.z < fields[t.base].z - 8 ? -7 : 7),
+          0,
+          6,
+        ])
+      } else if (road || !possible.includes(crew.base)) {
         path.push(...workRoute(crew.base, t, possible, s.health))
       } else {
         const field = fields[t.base]
@@ -444,7 +535,7 @@ export class Logistics extends Airlift {
         // approach cut between a parked aircraft and the western guard post.
         const x = field.x - (t.base ? 51 : 79)
         const north = t.base && t.z < field.z - 8
-        const z = t.z + (t.kind === 'strip' ? 2 : north ? -7 : 7)
+        const z = t.z + (t.kind === 'strip' ? 4.6 : north ? -7 : 7)
         if (t.z < field.z + 7) path.push([x, crew.z, 0, 6], [x, z, 0, 6])
         path.push([t.x, z, 0, 5])
       }
@@ -490,83 +581,6 @@ export class Logistics extends Airlift {
       s.sites.some((p) => p.base === i && p.hp < 100)
     )
       this.requestEngineers(i)
-    const urgent = b.trapped || b.shortfall || (b.threat && b.level >= 4)
-    if (!s.settings.autoSupply || (!urgent && b.cool > s.t)) return
-    for (const kind of ['ground', 'air']) {
-      if (!this.room(i, kind, urgent && b.level === 5)) continue
-      const have =
-        this.assigned(i, kind).length +
-        s.units.filter((u) => u.dest === i && !u.dead && u.kind === kind).length
-      const missing =
-        kind === 'ground'
-          ? Math.max(0, Math.min(posts + 1, b.goal.ground) - ground.filter(defenseVehicle).length)
-          : 0
-      const incoming = s.orders
-        .filter((o) => o.base === i && o.kind === kind)
-        .reduce((n, o) => n + o.total - o.lost - o.arrived, 0)
-      const losses = s.lost.filter((l) => l.kind === kind && l.base === i).length - incoming
-      const needCrew =
-        kind === 'ground' &&
-        !ground.some((g) => g.role === 'engineer' && g.dest == null) &&
-        (losses > 0 ||
-          b.threat ||
-          s.sites.some((p) => p.base === i && p.hp < 100) ||
-          sections.some((r) => (r.a === i || r.b === i) && s.health[r.i] < 2))
-
-      const forecast = b.threat
-        ? Math.min(3, Math.ceil((b.threat * Math.min(75, this.eta(i, kind))) / 180))
-        : 0
-      const deficit = b.goal[kind] - have
-      const emergency = urgent
-        ? kind === 'air'
-          ? Math.min(10, Math.max(5, b.threat + 2)) - Math.max(0, -deficit)
-          : Math.min(5, Math.ceil(b.threat / 2) + Number(!!b.trapped)) - Math.max(0, -deficit)
-        : 0
-      const need = Math.max(
-        emergency,
-        b.threat || losses > 0 ? missing : 0,
-        Number(needCrew),
-        losses >= 3 ? losses : 0,
-        b.threat ? deficit + forecast : 0,
-      )
-      if (need < 1) continue
-      // Rebalance a surplus first. External deliveries alone erase loss tickets.
-      const donor = s.bases.find(
-        (d, k) =>
-          k !== i &&
-          !d.threat &&
-          !s.orders.some((o) => o.from === k || (o.base === k && o.kind === kind)) &&
-          this.assigned(k, kind).filter((u) => !u.order).length > d.goal[kind] &&
-          this.available(k, kind).length > 2,
-      )
-      const from = s.bases.indexOf(donor)
-      if (
-        !urgent &&
-        !s.recall &&
-        !missing &&
-        !needCrew &&
-        b.threat &&
-        deficit > 0 &&
-        from >= 0 &&
-        !b.rebalanced &&
-        this.vacant(i, kind).length > 0
-      ) {
-        b.rebalanced = true
-        const via =
-          kind === 'ground' && this.operable(i) && this.operable(from) && this.carrier(i, from, 'plane')
-            ? 'plane'
-            : 'road'
-        this.order(
-          i,
-          kind,
-          Math.min(2, deficit, this.assigned(from, kind).length - donor.goal[kind]),
-          from,
-          true,
-          via,
-        )
-      } else this.order(i, kind, Math.min(urgent ? 10 : 4, need), -1, true)
-      b.cool = s.t + 8
-      if (!urgent) break
-    }
+    // Reinforcement decisions wait for all bases to report.
   }
 }

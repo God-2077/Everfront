@@ -1,4 +1,4 @@
-import { fields, dist, clamp, point, nodes, X, Z } from './map.js'
+import { fields, dist, clamp } from './map.js'
 import { releaseMember } from './formations.js'
 import { castRole } from './theater.js'
 
@@ -123,46 +123,7 @@ export function updateControl(w) {
       b.occupied = false
       b.control = 70
       w.log(center.name + ' 恢复运作', 'ok', true)
-    } else if (s.settings.autoSupply && s.t >= (b.rescueAt || 0)) {
-      b.rescueAt = s.t + 15
-      w.requestEngineers(i)
-      for (const kind of ['air', 'ground'])
-        if (!s.orders.some((o) => o.base === i && o.kind === kind)) w.order(i, kind, 6, -1, true)
-      // Temporary external support can fly in even when every stand is
-      // reserved. No credit until each visitor actually reaches the base.
-      const inbound = s.units.filter(
-        (u) =>
-          !u.dead && !u.gone && u.kind === 'air' && u.external && u.base === i && !u.aidHere && !u.aidExit,
-      )
-      const missing = 4 - b.relief - inbound.length
-      if (missing > 0 && clear) {
-        const entry = center.entry,
-          gate = nodes[entry]
-        for (let j = 0; j < missing; j++) {
-          const plane = w.make(i, 'air', 0, 'c130')
-          const offset = 100 + j * 18
-          const origin = point(
-            gate.x + (Math.abs(gate.z) === Z ? offset : 0),
-            gate.z + (Math.abs(gate.x) === X ? offset : 0),
-          )
-          Object.assign(plane, origin, {
-            entry,
-            external: true,
-            escort: ++s.seq,
-            relief: true,
-            mode: 'waiting',
-            at: s.t + j * 1.6,
-            rank: j,
-            y: 21 + 3 * j,
-            h: Math.atan2(center.z - origin.z, center.x - origin.x),
-            v: 18,
-            gate: origin,
-            task: '外部空中保障',
-          })
-        }
-        w.log(center.name + ' · 外部空中保障 × ' + missing, 'air')
-      }
-    }
+    } else b.clear = clear
   }
 }
 export function highPatrol(w, i, b, air, danger) {

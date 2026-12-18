@@ -130,6 +130,9 @@ export interface World {
     focus: string | null
     response: { id: number; count: number; active: number; engaged: number; title: string; focus: string }[]
   }[]
+  commandBase: number
+  saveBlocked: boolean
+  saveVersion: number
   selected: number
   wide: boolean
   transitLoss: number
@@ -165,6 +168,7 @@ export interface World {
     id: number
     base: number
     from: number
+    batch?: number
     kind: Order
     count: number
     seconds: number

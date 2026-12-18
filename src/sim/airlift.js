@@ -1,6 +1,9 @@
-import { fields, layout, point, dist } from './map.js'
+import { fields, layout, point, dist, nodes, roads, sections, roadFactor } from './map.js'
+import { clearLandingZone, landingSite, roadPoint } from './road-landing.js'
 import {
   approachBusy,
+  connector,
+  mustYieldExit,
   taxiPath,
   openThreshold,
   move,
@@ -11,6 +14,7 @@ import {
   canLaunch,
   fly,
   circle,
+  setRoad,
 } from './motion.js'
 
 // Transports are normal roster aircraft. A lift reserves a vehicle's original
@@ -34,6 +38,8 @@ function apronRoute(u, i, home = false) {
 }
 function apronLinks(i, strip) {
   const x = fields[i].x + (i ? 44 : 78)
+  if (!i && [-216, -148, 103].includes(strip.lane))
+    return [...connector(strip.lane, -2).slice(0, -1), [78, 37, 0, 5]]
   return [
     [x, strip.lane, 0, 6],
     [x, apron(i).z, 0, 5],
@@ -48,27 +54,122 @@ export class Airlift {
       (p) => p.base === i && p.kind === 'strip' && (k == null || k === p.strip) && p.hp > 0,
     )
   }
+  canReceive(i, type) {
+    return this.operable(i, null, true) || (type === 'plane' && !!landingSite(this.s, i))
+  }
   carrier(base, from, type) {
     return this.s.units
       .filter(
         (u) =>
           !u.enemy &&
           !u.dead &&
+          !u.escort &&
+          u.hp >= 65 &&
+          u.fuel > u.tank * 0.42 &&
           canLaunch(u) &&
           carrierType(u) === type &&
           u.readyAt <= this.s.t &&
-          (u.base === from || this.operable(u.base)),
+          this.operable(u.base),
       )
       .sort(
         (a, b) =>
           Number(b.base === base) - Number(a.base === base) || dist(a, fields[from]) - dist(b, fields[from]),
       )[0]
   }
+  // Visiting transports reserve no permanent stand. The manifest alone owns
+  // destination slots. Both the visitor and its cargo remain in transit.
+  externalLift(o, type, entry, at, escort) {
+    const s = this.s,
+      start = nodes[entry],
+      target = fields[o.base]
+    const heli = type === 'heli'
+    const u = this.make(o.base, 'air', 0, heli ? 'uh60' : 'c17')
+    o.transport = u.id
+    o.via = type
+    const companions = s.units.filter(
+      (v) =>
+        v.lift?.batch === o.batch && v.base === o.base && !v.dead && v.heli === heli && v.entry === entry,
+    )
+    const gate = { ...start }
+    const side = Math.abs(start.x) > 15000 ? 'z' : 'x'
+    gate[side] += 60 + (o.id % 10) * 13
+    Object.assign(u, gate, {
+      at,
+      mode: 'waiting',
+      external: true,
+      escort: o.id,
+      entry,
+      gate,
+      lift: {
+        id: o.id,
+        from: -1,
+        base: o.base,
+        leg: 1,
+        at: -1,
+        rescue: true,
+        visitor: true,
+        batch: o.batch,
+        leader: companions[0]?.id,
+        position: companions.length,
+      },
+      y: heli ? 10 : 22,
+      h: Math.atan2(target.z - gate.z, target.x - gate.x),
+      v: 18,
+      task: '外部空运',
+    })
+    if (escort)
+      for (const sign of [-1, 1]) {
+        const a = this.make(o.base, 'air', 0, 'f15')
+        const g = { ...gate, [side]: gate[side] + sign * 19 }
+        Object.assign(a, g, {
+          at: at + 0.6,
+          mode: 'waiting',
+          external: true,
+          escort: o.id,
+          screen: u.id,
+          rank: sign,
+          gate: g,
+          entry,
+          y: 26 + sign * 3,
+          v: 18,
+          h: u.h,
+          task: '运输护航',
+        })
+      }
+    return u
+  }
+  screenFlight(u, dt) {
+    const t = this.byId.get(u.screen) || this.s.units.find((v) => v.id === u.screen)
+    if (!t || t.dead || t.lift?.leg === 2 || u.fuel < u.tank * 0.3) u.aidExit = true
+    if (u.aidExit) {
+      u.task = '护航返程'
+      fly(u, u.gate, 26 + u.rank * 3, 19, dt, true)
+      if (dist(u, u.gate) < 3) u.gone = true
+    } else {
+      const p = circle(t, t.h + u.rank * 1.85, 26)
+      const dx = p.x - u.x + Math.cos(t.h) * t.v,
+        dz = p.z - u.z + Math.sin(t.h) * t.v
+      fly(
+        u,
+        point(u.x + dx, u.z + dz),
+        26 + u.rank * 3,
+        Math.max(14, Math.min(120, Math.hypot(dx, dz))),
+        dt,
+        false,
+        true,
+      )
+    }
+  }
   startLift(o, plane) {
     const { base, from, id } = o
     o.transport = plane.id
     o.via = carrierType(plane)
     plane.lift = { id, from, base, rescue: !!o.rescue, leg: plane.base === from ? 1 : 0, at: plane.base }
+    const field = this.s.bases[plane.base]
+    if (!field.apron) {
+      field.apron = plane.id
+      if (!plane.heli) plane.lift.mergeLane = layout[plane.base].strips[slotPos(plane).s].lane
+    }
     plane.contact = plane.wing = plane.rank = 0
     plane.back = false
     plane.bank = 0
@@ -84,7 +185,18 @@ export class Airlift {
   liftETA(u) {
     if (!u?.lift) return 0
     const { leg, from, base } = u.lift
-    if (leg < 2 && (!this.operable(base, null, u.lift.rescue) || !this.operable(from))) return Infinity
+    if (u.lift.diversion || (!u.heli && !this.operable(base, null, true))) {
+      const p = u.lift.diversion || landingSite(this.s, base)
+      if (!p || !this.s.health[p.section]) return Infinity
+      return Math.ceil(
+        dist(u, p) / 110 +
+          (u.mode === 'unloading' ? 4 : 24) +
+          p.distance / (12 * roadFactor(this.s.health[p.section])) +
+          (leg === 0 ? distanceTime(from, base, false) : 0),
+      )
+    }
+    if (leg < 2 && (!this.operable(base, null, u.lift.rescue) || (from >= 0 && !this.operable(from))))
+      return Infinity
     if (leg === 2) return Math.max(1, Math.ceil((u.nextLoad || 0) - this.s.t) + 4)
     const destination = leg === 0 ? from : base
     return Math.ceil(
@@ -94,10 +206,98 @@ export class Airlift {
         5,
     )
   }
+  divertLift(u, dt) {
+    const { s } = this,
+      m = u.lift
+    if (!m.diversion) {
+      // Re-evaluate occupied stretches on the approach, not on every cruise tick.
+      if (!m.review || s.t >= m.review || (m.alternate && !s.health[m.alternate.section])) {
+        m.alternate = landingSite(s, m.base, true)
+        m.review = s.t + 3
+      }
+      const site = m.alternate
+      if (!site) {
+        u.task = '等待可用公路或跑道'
+        fly(u, circle(fields[m.base], s.t * 0.09, 190, u.id), 20 + (u.id % 6) * 3, 16, dt)
+        return
+      }
+      const join = roadPoint(site, -190)
+      u.task = '转往备用公路'
+      if (dist(u, join) > 48 || !clearLandingZone(s, site, u)) {
+        fly(u, join, 15 + (u.id % 6) * 2, 15, dt)
+        return
+      }
+      m.diversion = site
+      this.streets.reserved.push(u)
+      delete m.alternate
+      u.mode = 'liftFinal'
+      u.task = '公路迫降'
+      approach(u, { ...roadPoint(site, -34), w: 37 }, Math.atan2(site.dz, site.dx))
+      this.log(u.name + ' · ' + sections[site.section].name + ' 迫降', 'warn')
+      return
+    }
+    const p = m.diversion
+    if (u.mode === 'liftFinal') {
+      if (u.y > 0 && (!s.health[p.section] || this.operable(m.base, null, true))) {
+        delete m.diversion
+        u.mode = 'liftCruise'
+        u.path = []
+        u.task = '复飞改降'
+        return
+      }
+      if (!along(u, dt)) return
+      u.v = 0
+      u.mode = 'unloading'
+      u.task = '公路卸载'
+      u.nextLoad = s.t + 2
+    } else if (u.mode === 'unloading') {
+      if (s.t < u.nextLoad) return
+      const g = s.units.find((v) => !v.dead && v.carrier === u.id)
+      if (g) {
+        // Exit via the rear ramp and drive the remaining distance on the
+        // actual road. The parking reservation and order remain live.
+        const rear = roadPoint(p, -5)
+        if (this.streets.neighbors(rear).some((v) => v !== g && dist(v, rear) < 4)) return
+        Object.assign(g, rear)
+        delete g.carrier
+        this.depart(g)
+        const r = roads[p.road]
+        setRoad(g, p.dir > 0 ? r.b : r.a, m.base)
+        Object.assign(g, { road: r.i, s: p.s - p.dir * 5, dir: -p.dir, h: Math.atan2(-p.dz, -p.dx) })
+        this.streets.register(g)
+        u.nextLoad = s.t + 1.6
+        return
+      }
+      m.leg = 2
+      u.mode = 'liftRoll'
+      u.task = '公路起飞'
+      u.path = [wp(roadPoint(p, 53), 15), [p.x + p.dx * 97, p.z + p.dz * 97, 13, 18]]
+    } else if (u.mode === 'liftRoll') {
+      if (!u.y) {
+        // A grounded carrier keeps its own collision hull, but releases
+        // the long approach so repair crews and passing traffic can get by.
+        if (!s.health[p.section] || (m.awaitRepair && !clearLandingZone(s, p, u))) {
+          m.awaitRepair = true
+          u.v = 0
+          u.task = s.health[p.section] ? '等待公路净空' : '等待公路抢修'
+          return
+        }
+        if (m.awaitRepair) {
+          delete m.awaitRepair
+          this.streets.reserved.push(u)
+        }
+      }
+      u.task = '公路起飞'
+      if (!along(u, dt)) return
+      delete m.diversion
+      u.mode = 'liftCruise'
+    }
+  }
   moveCargo(g, dt) {
     const u = this.byId.get(g.carrier)
     if (!u || u.dead) return
     if (g.mode === 'boarding') {
+      if (u.lift?.leg !== 1 || u.lift?.at !== g.base || this.s.bases[g.base].apron !== u.id) return
       const a = apron(g.base)
       if (move(g, point(a.x + (g.base ? 10 : 4), a.z + 5 + g.rank * 4), 5, dt)) g.mode = 'loading'
     } else if (
@@ -122,6 +322,62 @@ export class Airlift {
   moveLift(u, dt) {
     const { s } = this,
       m = u.lift
+    if (
+      m.diversion ||
+      (u.mode === 'liftCruise' && m.leg === 1 && !u.heli && !this.operable(m.base, null, true))
+    ) {
+      u.bank *= Math.exp(-dt * 2)
+      return this.divertLift(u, dt)
+    }
+    if (m.visitor && m.leg === 2 && u.mode === 'liftCruise') {
+      u.task = '外部运输返程'
+      fly(u, u.gate, u.heli ? 11 : 21, 18, dt, true)
+      if (dist(u, u.gate) < 3) u.gone = true
+      return
+    }
+    const claim = (i) => {
+      const b = s.bases[i]
+      const owner = this.byId.get(b.apron)
+      if (!owner && b.priorityArrival?.until > s.t && b.priorityArrival.id !== u.id) return false
+      if (owner && !owner.dead && owner.lift && owner !== u) return false
+      b.apron = u.id
+      return true
+    }
+    // Outbound cargo taxis east against the normal westbound flow.
+    // Drain its lane before leaving the stand. Unrelated strips remain open.
+    if (!u.heli && m.at === u.base && !m.started && (u.mode === 'loadTaxi' || u.mode === 'liftTaxi')) {
+      const lane = layout[u.base].strips[slotPos(u).s].lane
+      if (!claim(m.at)) {
+        u.task = '等待装卸区'
+        return
+      }
+      m.mergeLane = lane
+      if (
+        s.units.some(
+          (v) =>
+            !v.dead &&
+            v !== u &&
+            v.base === u.base &&
+            !v.heli &&
+            ['taxiIn', 'approach', 'taxi', 'roll', 'toHangar', 'fromHangar'].includes(v.mode) &&
+            layout[v.base].strips[slotPos(v).s]?.lane === lane,
+        )
+      ) {
+        u.task = '等待滑行道'
+        return
+      }
+      u.task = m.leg === 0 ? '前往接运' : '驶往装载区'
+      m.started = true
+    }
+    // Queue on the stand or in the air, never at the unloading point.
+    if (
+      m.at >= 0 &&
+      ['loadTaxi', 'liftTaxi', 'loading', 'unloading', 'liftPark'].includes(u.mode) &&
+      !claim(m.at)
+    ) {
+      u.task = '等待装卸区'
+      return
+    }
     const target = [m.from, m.base, u.base][m.leg]
     const pad = apron(target)
     const travel = ['前往接运', '空运途中', '运输返航'][m.leg]
@@ -129,13 +385,43 @@ export class Airlift {
     const usable = (i, k) => this.operable(i, k, m.rescue && i === m.base)
     const reserve = (i) => {
       if (!usable(i)) return false
+      if (u.mode === 'liftCruise' && !claim(i)) return false
       if (u.heli) return true
       const b = s.bases[i]
       b.arrivals ??= {}
-      const k = layout[i].strips.findIndex(
-        (_, idx) => !b.taken[idx] && !(b.arrivals[idx] > s.t) && usable(i, idx),
-      )
-      if (k < 0 || (u.mode === 'liftCruise' && approachBusy(this, i, k))) return false
+      // A carrier leaving the stand joins from the east, upstream of returning
+      // aircraft. Reserve the shared lane, not just one of the two strips.
+      const arriving = u.mode === 'liftCruise'
+      // Queue a single lane for an approaching rescue or a loaded departure.
+      // The lease expires if the crew diverts, is lost, or stops renewing it.
+      const priority = m.rescue && !m.visitor
+      const hold = b.airliftSlot
+      if (!hold || hold.id === u.id || hold.until <= s.t || (priority && !hold.priority)) {
+        const lane = layout[i].strips.find((_, idx) => usable(i, idx))?.lane
+        b.airliftSlot = { id: u.id, lane, until: s.t + 3, priority }
+      } else if (arriving) {
+        delete b.apron
+        return false
+      }
+      const k = layout[i].strips.findIndex((strip, idx) => {
+        if (b.taken[idx] || b.arrivals[idx] > s.t || !usable(i, idx)) return false
+        if (arriving) return !approachBusy(this, i, idx)
+        return !s.units.some(
+          (v) =>
+            v !== u &&
+            !v.dead &&
+            !v.heli &&
+            v.base === i &&
+            ['taxi', 'taxiIn', 'approach', 'roll'].includes(v.mode) &&
+            layout[i].strips[slotPos(v).s].lane === strip.lane,
+        )
+      })
+      if (k < 0) {
+        if (arriving) delete b.apron
+        return false
+      }
+      delete b.airliftSlot
+      if (!arriving) m.mergeLane = layout[i].strips[k].lane
       u.strip = k
       u.liftStripBase = i
       if (u.mode === 'liftCruise') b.arrivals[k] = s.t + 6
@@ -168,10 +454,42 @@ export class Airlift {
       if (!u.heli && u.path.length <= 2) openThreshold(this, u)
       if (!along(u, dt)) return
       release(this, u)
+      delete m.mergeLane
+      if (s.bases[m.at]?.apron === u.id) delete s.bases[m.at].apron
       u.mode = 'liftCruise'
     } else if (u.mode === 'liftCruise') {
       const hold = point(pad.x - (u.heli ? 0 : 110), pad.z)
+      // A common flight leader and stable slots until the approach split.
+      const leader = m.leader && this.byId.get(m.leader)
+      if (
+        leader &&
+        !leader.dead &&
+        leader.mode === 'liftCruise' &&
+        leader.lift?.leg === 1 &&
+        dist(leader, hold) > 750
+      ) {
+        const side = m.position % 2 ? 1 : -1
+        const goal = circle(leader, leader.h + side * 2.5, 36 * Math.ceil(m.position / 2))
+        const ahead = circle(goal, leader.h, leader.v * 0.5)
+        const correction = (goal.x - u.x) * Math.cos(leader.h) + (goal.z - u.z) * Math.sin(leader.h)
+        fly(
+          u,
+          ahead,
+          leader.y + side * 3,
+          Math.max(16, leader.v + Math.max(-12, Math.min(16, correction * 0.32))),
+          dt,
+          false,
+          true,
+        )
+        return
+      }
       const near = dist(u, hold) < (u.heli ? 22 : 68)
+      // Protect a recovery flight's landing slot before another, slower
+      // unloading cycle can start. Finish any operation already on the apron.
+      if (m.rescue && !m.visitor && m.leg === 1 && dist(u, hold) < (u.heli ? 4200 : 5800)) {
+        const b = s.bases[target]
+        b.priorityArrival = { id: u.id, until: s.t + 4 }
+      }
       if (near && reserve(target)) {
         if (u.heli)
           u.path = [
@@ -184,19 +502,29 @@ export class Airlift {
         return
       }
       u.task = near ? '盘旋等待跑道' : travel
-      fly(u, near ? circle(hold, s.t * 0.35, u.heli ? 14 : 42) : hold, u.heli ? 9 : 16, u.heli ? 9 : 16, dt)
+      const layer = u.id % 7
+      fly(
+        u,
+        near ? circle(hold, s.t * 0.35, u.heli ? 14 : 42, u.id) : hold,
+        (u.heli ? 9 : 16) + layer * 2.5,
+        u.heli ? 9 : 16,
+        dt,
+      )
     } else if (u.mode === 'liftFinal') {
       if (!usable(target, u.heli ? null : u.strip)) {
         u.task = '等待跑道抢修'
         if (u.y > 0) {
           release(this, u)
+          if (s.bases[target].apron === u.id) delete s.bases[target].apron
           u.mode = 'liftCruise'
         }
         return
       }
       if (!u.heli && u.y < 0.01) openThreshold(this, u)
+      if (!u.heli && mustYieldExit(this, u)) return
       if (!along(u, dt)) return
       m.at = target
+      m.started = true
       const strip = layout[target].strips[u.strip]
       u.path = u.heli
         ? []
@@ -215,6 +543,7 @@ export class Airlift {
       if (m.leg === 0 || (m.at === m.from && m.leg === 1)) {
         m.leg = 1
         u.mode = 'loading'
+        delete m.mergeLane
         u.task = '装载车辆'
       } else if (m.leg === 1) {
         m.leg = 2
@@ -244,12 +573,13 @@ export class Airlift {
         return
       }
       if (loading && !cargo.length) m.leg = 2
-      u.mode = m.leg === 2 && m.at === u.base ? 'liftPark' : 'liftTaxi'
+      u.mode = !m.visitor && m.leg === 2 && m.at === u.base ? 'liftPark' : 'liftTaxi'
       u.path = []
       u.task = m.leg === 2 ? '运输返航' : '准备起运'
     } else if (u.mode === 'liftPark') {
       if (!u.path?.length) u.path = apronRoute(u, u.base, true)
       if (!along(u, dt)) return
+      if (s.bases[m.at].apron === u.id) delete s.bases[m.at].apron
       delete u.lift
       u.mode = 'parked'
       u.h = u.heli ? 0 : -Math.PI / 2
@@ -258,6 +588,7 @@ export class Airlift {
     }
   }
   cancelLift(u) {
+    for (const b of this.s.bases) if (b.apron === u.id) delete b.apron
     for (const g of this.s.units.filter((g) => g.carrier === u.id && !g.dead)) {
       delete g.carrier
       if (g.mode === 'cargo') this.loss(g)

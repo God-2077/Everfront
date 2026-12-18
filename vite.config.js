@@ -18,7 +18,7 @@ const legacy = [
   'combat-visuals',
   'host',
 ]
-const game = ['landscape', 'world', 'fleet', 'dispatch', 'observer', 'runtime']
+const game = ['landscape','structures', 'world', 'fleet', 'dispatch', 'observer', 'runtime']
 
 export default defineConfig({
   base: './',

@@ -139,7 +139,8 @@ function run(ms) {
   requestAnimationFrame(run);
 }
 function baseSummary(b, i) {
-  const attached = (kind) => world.assigned(i, kind).filter((u) => !u.external);
+  const attached = (kind) =>
+    world.assigned(i, kind).filter((u) => !u.external && (!u.order || u.dest != null));
   const air = attached('air'),
     ground = attached('ground');
   const counts = (fn) => ({ air: fn('air'), ground: fn('ground') });
@@ -189,9 +190,9 @@ function baseSummary(b, i) {
     watch: air.filter((u) => u.role === 'e3' && u.mode === 'flight').length,
     engineers: ground.filter((u) => u.role === 'engineer').length,
     reserves: ground.filter((u) => u.reserve).length,
-    room: counts((k) => world.room(i, k)),
+    room: counts((k) => world.room(i, k, true)),
     transferRoom: counts((k) => world.vacant(i, k).length),
-    available: counts((k) => world.available(i, k).length),
+    available: counts((k) => mapSim.exportable(world, i, k).length),
     eta: counts((k) => world.eta(i, k)),
   };
 }
@@ -251,8 +252,11 @@ function snapshot() {
       z: p.z,
     }));
   const bases = s.bases.map(baseSummary);
-  const aircraft = bases.reduce((a, v) => a + v.air, 0),
-    ground = bases.reduce((a, v) => a + v.groundCount, 0);
+  // Transfers stop counting towards either garrison while travelling, but
+  // the region still owns the same units. Incoming external cargo is excluded.
+  const roster = s.units.filter((u) => !u.dead && !u.enemy && !u.external && !u.escort && !u.staff);
+  const aircraft = roster.filter((u) => u.kind === 'air').length,
+    ground = roster.length - aircraft;
   const losses = s.lost.filter((u) => u.kind === 'air').map((u) => u.name);
   const raids = s.raids,
     raid = raids.at(-1);
@@ -266,6 +270,9 @@ function snapshot() {
     bases,
     groups: raids.map(raidStatus),
     selected: view.base,
+    commandBase: s.command ?? 0,
+    saveBlocked,
+    saveVersion: mapSim.saveVersion,
     roomRed: mapSim.space(s),
     radar: { ...view.radar },
     mode: view.mode,
@@ -434,12 +441,22 @@ function command(action, arg, value) {
       world.log('已优先安排抢修', 'repair', true);
       break;
     case 'order':
-      world.order(view.base, arg, value);
+    case 'transfer': {
+      const from = action === 'transfer' ? value.from : -1;
+      const count = typeof value === 'number' ? value : value.count;
+      const via = value.via || 'road';
+      const before = world.s.orders.length;
+      if (arg === 'mixed') {
+        const batch = ++world.s.seq;
+        for (const kind of ['air', 'ground']) world.order(view.base, kind, count, from, false, 'auto', batch);
+      } else world.order(view.base, arg, count, from, false, via);
+      const batches = world.s.orders.slice(before);
+      const total = batches.reduce((n, o) => n + o.total, 0);
+      if (!total) world.log('暂无可调兵力或接收空位', 'warn', true);
+      else if (batches.length > 1 || total < count)
+        world.log('区域调度 · ' + batches.length + ' 批，共 ' + total + ' 个单位', 'ok', true);
       break;
-    case 'transfer':
-      if (!world.order(view.base, arg, value.count, value.from, false, value.via))
-        world.log('当前暂无可用运力或空位', 'warn', true);
-      break;
+    }
     case 'raid':
       if (!world.raid(arg, value, view.base)) {
         const room = mapSim.space(world.s);
@@ -457,7 +474,7 @@ function command(action, arg, value) {
     case 'reset':
       canSave = false;
       try {
-        localStorage.removeItem(storageKey);
+        for (const key of saveKeys) localStorage.removeItem(key);
       } catch {}
       location.reload();
       return;
@@ -512,6 +529,20 @@ async function startSandbox(canvas) {
         return snapshot();
       },
       state: () => world.s,
+      lens() {
+        return {
+          depth: camera.position.distanceTo(CAM_TGT),
+          fog: [scene.fog.near, scene.fog.far],
+          near: camera.near,
+          far: camera.far,
+          elevation: CFG.camElev,
+          zoom: CFG.zoom,
+        };
+      },
+      structure(id) {
+        const g = structures.get(id) || fieldRigs.get(id)?.root;
+        return { height: g?.scale.y, visible: g?.visible, ruin: ruins.get(id)?.d };
+      },
       symbols: () =>
         hitAreas
           .filter((h) => h.id.startsWith('u'))

@@ -100,7 +100,7 @@ export function couple(w, dt) {
     if (t.role !== 'kc46') continue
     const u = w.byId.get(t.receiver)
     const near = u && t.straight && t.mode === 'flight' && u.mode === 'flight' && dist(t, u) < 15
-    t.boom = clamp((t.boom || 0) + (near ? dt : -dt) * 0.65, 0, 1)
+    t.boom = clamp((t.boom || 0) + (near ? dt : -dt) * 0.38, 0, 1)
     if (!u) continue
     const p = contactPoint(t, u)
     const aligned =

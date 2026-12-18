@@ -1,4 +1,5 @@
 import { X, Z, fields, layout, clamp, dist } from './map.js'
+import { inLandingZone } from './road-landing.js'
 
 // Per-world, per-tick reservations. Navigation scratch never enters a save file.
 const owners = new WeakMap()
@@ -42,6 +43,7 @@ for (const [x, z, a, b] of [
   [30, -32.5, 4, 3.6],
   [52, 32, 6.8, 5.2],
   [40, 42, 6.8, 5.2],
+  [38, 36, 5.4, 3.4],
   [27, -21.6, 3.8, 3.7],
   [32.5, -21.6, 3.8, 3.7],
   [-70.6, -5.8, 3.4, 3.4],
@@ -53,15 +55,15 @@ for (const [x, z, a, b] of [
   obstacles[0].push({ x, z, a, b })
 for (const [i, l] of layout.entries()) {
   for (const p of l.stands) if (p.heli) obstacles[i].push({ x: p.x, z: p.z, a: 4, b: 4, pad: true })
-  const shop = l.sites.find((p) => p.kind === 'shop')
-  obstacles[i].push({ x: shop.x + 6.4, z: shop.z, a: 3.7, b: 4.5 })
+  for (const shop of l.sites.filter((p) => p.kind === 'shop'))
+    obstacles[i].push({ x: shop.x + 6.4, z: shop.z, a: 3.7, b: 4.5 })
 }
 const sep = 3.45
 const key = (x, z) => Math.floor(x / 8) * 8192 + Math.floor(z / 8)
 const turns = [0, 0.32, -0.32, 0.66, -0.66, 1.04, -1.04, 1.37, -1.37, 1.68, -1.68, 2.2, -2.2, Math.PI]
 const boxes = (x, z) => {
   for (let i = 0; i < fields.length; i++)
-    if (Math.abs(x - fields[i].x) < 195 && Math.abs(z - fields[i].z) < 200) return obstacles[i]
+    if (Math.abs(x - fields[i].x) < 238 && Math.abs(z - fields[i].z) < 264) return obstacles[i]
 }
 const inside = (p, x, z) => Math.abs(x - p.x) < p.a && Math.abs(z - p.z) < p.b
 function blocked(blocks, u, x, z) {
@@ -86,15 +88,18 @@ export class Traffic {
     this.cells = new Map()
     this.free = []
     this.near = []
+    this.reserved = []
   }
   begin(units) {
     this.active = true
+    this.reserved.length = 0
     for (const a of this.cells.values()) {
       a.length = 0
       this.free.push(a)
     }
     this.cells.clear()
-    for (const u of units)
+    for (const u of units) {
+      if (!u.dead && u.lift?.diversion && !u.lift.awaitRepair) this.reserved.push(u)
       if (
         (u.kind === 'ground' || (!u.heli && u.y < 1)) &&
         !u.dead &&
@@ -103,6 +108,7 @@ export class Traffic {
         u.mode !== 'cargo'
       )
         this.register(u)
+    }
   }
   register(u) {
     const k = key(u.x, u.z)
@@ -167,6 +173,9 @@ function detour(u, p, c, blocks) {
   const start = { x: u.x, z: u.z, i: 0, j: 0, g: 0, d: dist(u, p), score: 0 }
   let best = start
   open.push(start)
+  seen.add(0)
+  const clear = (x, z) =>
+    !blocked(blocks, u, x, z) && !parked.some((v) => (v.x - x) ** 2 + (v.z - z) ** 2 < sep * sep)
   for (let n = 0; n < 600 && open.length; n++) {
     let k = 0
     for (let i = 1; i < open.length; i++) if (open[i].score < open[k].score) k = i
@@ -179,11 +188,13 @@ function detour(u, p, c, blocks) {
       for (let j = a.j - 1; j <= a.j + 1; j++) {
         const id = i * 100 + j
         if (seen.has(id) || Math.max(Math.abs(i), Math.abs(j)) > span) continue
-        seen.add(id)
         const x = u.x + i * step,
           z = u.z + j * step
-        if (blocked(blocks, u, x, z) || parked.some((v) => (v.x - x) ** 2 + (v.z - z) ** 2 < sep * sep))
-          continue
+        // Diagonal neighbours can straddle two touching building corners.
+        // Reject that edge, but allow a different parent to reach the same cell.
+        if (i !== a.i && j !== a.j && (!clear(a.x, z) || !clear(x, a.z))) continue
+        seen.add(id)
+        if (!clear(x, z)) continue
         const g = a.g + Math.hypot(x - a.x, z - a.z),
           d = Math.hypot(x - p.x, z - p.z)
         open.push({ x, z, i, j, g, d, score: g + 1.15 * d, parent: a })
@@ -226,6 +237,16 @@ export function drive(u, p, speed, dt) {
   const blocks = boxes(u.x, u.z),
     near = c.grid.neighbors(u)
   const d = dist(u, p)
+  // Keep through traffic clear while a transport owns this stretch.
+  // Only vehicles already inside (including fresh cargo) may drive out.
+  let reserved
+  for (const plane of c.grid.reserved) {
+    const zone = plane.lift?.diversion
+    if (!zone || plane.dead || plane.lift.awaitRepair || dist(u, zone) > 105 || inLandingZone(zone, u.x, u.z))
+      continue
+    reserved = zone
+    break
+  }
   if (d < 0.03) {
     c.path = null
     c.stuck = 0
@@ -255,7 +276,7 @@ export function drive(u, p, speed, dt) {
   }
   c.queue = 0
   if (c.path?.length && dist(c.goal, p) > (u.mode === 'road' ? 22 : 6)) c.path = []
-  if (c.path?.length && dist(u, c.path.at(-1)) < 0.6) c.path.pop()
+  if (c.path?.length && dist(u, c.path.at(-1)) < 0.18) c.path.pop()
   if (c.stuck > 1.25) {
     if ((blocks || near.length) && !(c.cool > 0)) {
       detour(u, p, c, blocks)
@@ -267,7 +288,7 @@ export function drive(u, p, speed, dt) {
   const to = c.path?.at(-1) || p
   const theta = Math.atan2(to.z - u.z, to.x - u.x),
     step = Math.min(speed * dt, dist(u, to))
-  if (!blocks && !near.length && !c.path?.length && d <= speed * dt) {
+  if (!reserved && !blocks && !near.length && !c.path?.length && d <= speed * dt) {
     u.x = p.x
     u.z = p.z
     u.h = theta
@@ -284,6 +305,10 @@ export function drive(u, p, speed, dt) {
     const h = theta + c.side * diff
     const x = clamp(u.x + step * Math.cos(h), -X, X),
       z = clamp(u.z + step * Math.sin(h), -Z, Z)
+    if (reserved && inLandingZone(reserved, x, z)) {
+      u.v = 0
+      return false
+    }
     if (blocked(blocks, u, x, z)) {
       wall = true
       continue
@@ -298,7 +323,10 @@ export function drive(u, p, speed, dt) {
     }
     if (hit) continue
     const progress = d - Math.hypot(x - p.x, z - p.z)
-    c.stuck = !c.path?.length && progress < step * 0.35 ? c.stuck + dt : Math.max(0, c.stuck - dt * 0.35)
+    // A moving obstruction can invalidate a detour. Measure progress to
+    // the next waypoint even while the vehicle is steering around it.
+    const gain = to === p ? progress : dist(u, to) - Math.hypot(x - to.x, z - to.z)
+    c.stuck = gain < step * 0.35 ? c.stuck + dt : Math.max(0, c.stuck - dt * 0.35)
     if (diff && Math.abs(diff) > 1 && wall && !c.path?.length) c.stuck += dt
     u.h += clamp(Math.atan2(Math.sin(h - u.h), Math.cos(h - u.h)), -dt * 4, dt * 4)
     u.x = x

@@ -58,9 +58,18 @@ export const needFuel = (u) => u.fuel < u.tank * 0.6 || (u.role === 'kc46' && u.
 export const outOfService = (u) =>
   u.service || u.waitFor || u.needHome || u.receiver || u.refuel || u.fuel <= 0 || empty(u) || u.hp < 32
 export const depotKind = { ammo: 'store', fueler: 'fuel', maint: 'shop' }
+// A booking is not physical servicing. Guns and launchers are safe to operate until crews connect.
+export function weaponBlocked(u) {
+  if (!u.service && !u.waitFor) return false
+  return !(
+    ['flak', 'shield', 'battery'].includes(u.role) &&
+    (u.waitFor || u.service?.type) === 'ammo' &&
+    (!u.service || u.service.stage === 'travel')
+  )
+}
 export function spend(u, key) {
   if (u[key] === undefined) provision(u)
-  if (u[key] < 1 || u.dead || u.service || u.waitFor) return false
+  if (u[key] < 1 || u.dead || weaponBlocked(u)) return false
   u[key]--
   return true
 }

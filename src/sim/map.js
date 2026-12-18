@@ -1,4 +1,5 @@
 // Coordinates and times are fictional game units. Shared by routing, scenery and the map.
+export const eastTaxi = 128.5
 export const outerLane = 4.8
 export const groundPace = { road: 12, cross: 7, visitor: 11 }
 export const X = 18000,
@@ -309,6 +310,7 @@ export function sector(i) {
         { x: 0, z: -77, w: 69, lane: -86 },
         { x: 0, z: -138, w: 108, lane: -148 },
         { x: 0, z: 113, w: 108, lane: 103 },
+        { x: 0, z: -206, w: 122, lane: -216 },
       ]
     : [{ x: b.x, z: b.z + 6, w: 46, lane: b.z - 3 }]
   const stands = [],
@@ -332,6 +334,14 @@ export function sector(i) {
     for (let j = 0; j < 12; j++) add(-38.5 + j * 7, -93, 2)
     for (const k of [3, 4]) for (let j = 0; j < 18; j++) add(-85 + j * 10, k === 3 ? -156 : 95, k)
     for (const z of [32, 38, 44]) for (const x of [11, 17, 23, 29]) add(x, z, 0, true)
+    // Separate heavy transport apron with wide stands and a rear maintenance aisle.
+    for (let j = 0; j < 16; j++) add(-105 + j * 14, -225, 5)
+    for (let j = 0; j < 8; j++) add(147 + j * 9, -58, 5, true)
+    for (let j = 0; j < 7; j++) site('北翼维修库 ' + (j + 1), -101 + j * 16, -237, 'hangar')
+    site('北翼调度塔', 14, -237, 'tower')
+    site('航材仓库', 42, -237, 'depot')
+    site('装卸中心', 63, -237, 'depot')
+    site('北翼防空阵地', 115, -235, 'battery')
     for (const [n, x] of [-37.5, -32, -26.5, -21, -15.5].entries()) site('机堡 ' + (n + 1), x, -22)
     site('大型机库', 4.5, -23.8, 'hangar')
     site('维修机库', 17.5, -23, 'hangar')
@@ -368,6 +378,13 @@ export function sector(i) {
       pads.push(point(b.x + x, b.z + z))
   }
   if (main) {
+    for (const [x, z] of [
+      [-136, -238],
+      [133, -230],
+      [213, -82],
+      [204, 101],
+    ])
+      pads.push(point(x, z))
     for (const z of [-165, 94]) for (const x of [-118, 118]) pads.push(point(x, z))
     for (const [label, z0] of [
       ['北港', -169],
@@ -386,13 +403,21 @@ export function sector(i) {
         b.z + (main ? 45 + Math.floor(j / 9) * 8 : j >= 5 ? 43 : 21),
       ),
     )
+  if (main) {
+    for (let j = 0; j < 24; j++) pads.push(point(145 + (j % 8) * 8, 49 + Math.floor(j / 8) * 9))
+    site('东区维修厂', 201, -24, 'shop')
+    site('东区油库', 201, 0, 'fuel')
+    site('东区弹药库', 201, 23, 'store')
+  }
   const annex = main ? -106 : -23
   for (const [n, x] of (main ? [-35, -21, -7, 7, 21, 35] : [-21, -7, 7]).entries())
     site((main ? '北区机库 ' : '机库 ') + (n + 1), x, annex, 'hangar')
   site(main ? '北区塔台' : '指挥塔', main ? 51 : 25, annex, 'tower')
   site('物资仓库', main ? -52 : -34, annex, 'depot')
   site('动力站', main ? 61 : 34, annex, 'power')
-  strips.forEach((s, k) => site(['09L', '09R', '09N', '08N', '08S'][k] + ' 跑道', 0, s.z - b.z, 'strip', k))
+  strips.forEach((s, k) =>
+    site(['09L', '09R', '09N', '08N', '08S', '07N'][k] + ' 跑道', 0, s.z - b.z, 'strip', k),
+  )
   site('雷达站', main ? 16 : 49, main ? -36 : -32, 'radar')
   site('防空阵地', main ? 85 : -32, main ? 16 : 21, 'battery')
   const yard = main ? 155 : 69
@@ -402,6 +427,7 @@ export function sector(i) {
   const bays = Array.from({ length: main ? 9 : 3 }, (_, j) =>
     point(b.x + yard - 12 - Math.floor(j / 3) * 5, b.z - 13 + (j % 3) * 11),
   )
+  if (main) for (let j = 0; j < 6; j++) bays.push(point(189 - Math.floor(j / 3) * 5, -13 + (j % 3) * 11))
   return { strips, stands, pads, sites, posts, bays, yard }
 }
 export const layout = fields.map((_, i) => sector(i))

@@ -206,7 +206,15 @@ export class Director extends Logistics {
     b.grounded = !this.operable(i)
     const danger = inbound.some((r) => r.close)
     const ready = air.filter(
-      (u) => !u.back && (u.mode === 'flight' || ((!b.grounded || u.heli) && u.mode !== 'home')),
+      (u) =>
+        !u.back &&
+        !u.service &&
+        !u.waitFor &&
+        u.hp >= 32 &&
+        u.fuel > u.tank * 0.24 &&
+        (u.arcs >= 1 || u.rounds >= 1) &&
+        (u.mode === 'flight' ||
+          ((!b.grounded || u.heli) && ['parked', 'queued', 'taxi', 'roll', 'climb'].includes(u.mode))),
     )
     b.shortfall = inbound.some((r) => !ready.some((u) => this.capable(u, r)))
     const level =
@@ -314,7 +322,9 @@ export class Director extends Logistics {
       cars = composition('ground', ground, config)
     if (!airplanes || !cars) return false
     // Allow the slowest participating flight to reach the objective before the on-station clock expires.
-    const transitPace = airPace.visitor * Math.min(1, ...airplanes.filter((role) => role !== 'e3').map((role) => profile({ role }).pace))
+    const transitPace =
+      airPace.visitor *
+      Math.min(1, ...airplanes.filter((role) => role !== 'e3').map((role) => profile({ role }).pace))
     const id = ++s.seq
     const r = {
       id,
@@ -524,7 +534,7 @@ export class Director extends Logistics {
     if (!r.planned && r.mission && r.mission !== 'auto' && r.mission !== 'base') {
       r.until = Math.max(
         r.until,
-        s.t + 95 + dist(lead, goal) / (r.kind === 'ground' ? columnPace : (r.transitPace || airPace.visitor)),
+        s.t + 95 + dist(lead, goal) / (r.kind === 'ground' ? columnPace : r.transitPace || airPace.visitor),
       )
       r.planned = true
     }
@@ -575,6 +585,14 @@ export class Director extends Logistics {
       }
       return true
     }
+    for (const u of allies)
+      if (u.screen && !u.aidExit) {
+        const v = next(
+          nearFoes(u).filter((t) => !t.dead && t.kind === 'air' && availableAction(this, u, t)),
+          u,
+        )
+        if (v) clash(u, v, 0.52)
+      }
     for (const u of wing) {
       if ((!u.manual && !together(this, u)) || (u.manual?.action === 'intercept' && !u.manual.joined))
         continue
@@ -966,6 +984,7 @@ export class Director extends Logistics {
       this.evaluate(r, pilots)
     }
     for (let i = 0; i < fields.length; i++) this.schedule(i, s.bases[i])
+    this.coordinate()
     assignWings(this)
     let board
     if (s.units.length > 320) {
@@ -986,7 +1005,16 @@ export class Director extends Logistics {
             (u) => !u.back && (u.assignment || (u.cover != null && u.cover !== k)),
           ).length
           const deployed = roster.filter((u) => !u.back && u.cover === i).length
-          const need = Math.min((k ? 4 : 10) - deployed, Math.floor(roster.length / 2) - away)
+          const total = s.units.filter(
+            (u) =>
+              !u.dead &&
+              !u.enemy &&
+              !u.back &&
+              u.base !== i &&
+              (u.cover === i || (u.kind === 'air' && u.dest === i)),
+          ).length
+          const cap = Math.min(24, Math.max(16, b.threat + 6))
+          const need = Math.min(cap - total, (k ? 4 : 10) - deployed, Math.floor(roster.length / 2) - away)
           if (need < 2) continue
           const team = roster.filter((u) => canLaunch(u) && u.readyAt <= s.t).slice(0, need)
           if (team.length < 2) continue

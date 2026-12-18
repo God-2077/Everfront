@@ -187,6 +187,7 @@ export function assignWings(world) {
       u.kind === 'air' &&
       (!u.order || u.mode === 'inbound' || u.assignment) &&
       !u.lift &&
+      !u.escort &&
       !u.heli &&
       (u.fast || u.strike),
   )

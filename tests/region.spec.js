@@ -11,7 +11,7 @@ function run(world, seconds) {
 }
 test('continental separation, four distinct flight legs and continuous bounded travel', () => {
   const w = make()
-  expect(layout[0].strips.length).toBe(5)
+  expect(layout[0].strips.length).toBe(6)
   expect([X, Z]).toEqual([18000, 12600])
   for (const f of fields.slice(1)) {
     expect(Math.abs(f.x)).toBeGreaterThan(9800)

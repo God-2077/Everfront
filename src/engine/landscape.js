@@ -3,11 +3,22 @@
 const socks = [];
 function furnish() {
   const detail = new THREE.Group();
+  // Build extras in field coordinates. Batch them under the same transform
+  // as their building so that collapse and repair also move the roof fittings.
+  const fittings = new Map();
+  const attach = (x, z) => {
+    const site = mapSim.layout[0].sites.find((p) => p.x === x && p.z === z);
+    const pivot = structures.get(site?.id);
+    if (!pivot) return detail;
+    if (!fittings.has(pivot)) fittings.set(pivot, new THREE.Group());
+    return fittings.get(pivot);
+  };
   const metal = 0x4e605f,
     yellow = 0xf5bb47,
     white = 0xe5e4d3;
   // Strips of roof glazing, mullions and gable vents follow the barrel profile.
   for (const s of PARKING.hangars) {
+    const detail = attach(s.x, s.z);
     const r = 0.75 * s.w;
     const top = s.H + r - Math.sqrt(r * r - (s.w * s.w) / 4);
     for (const side of [-1, 1]) {
@@ -46,6 +57,7 @@ function furnish() {
     [30, -32.5, 1.8],
     [-4, 32, 2],
   ]) {
+    const detail = attach(x, x === -24 ? -35 : z);
     for (let j = 0; j < 2; j++) {
       box(detail, 0.72, 0.38, 0.81, 0xb2b5af, x + j - 1, h + 0.27, z + 0.55);
       cyl(detail, 0.25, 0.25, 0.07, 10, 0x454f53, x + j - 1, h + 0.48, z + 0.55);
@@ -60,6 +72,7 @@ function furnish() {
   box(detail, 3.92, 0.16, 4.1, metal, -50, 2.24, -31.4);
   box(detail, 3.6, 0.24, 0.16, yellow, -50, 2.05, -29.5);
   for (const [x, z] of BL.fuel) {
+    const detail = attach(-41, -41);
     cyl(detail, 1.86, 1.86, 0.18, 16, 0xb45938, x, 1.65, z);
     cyl(detail, 0.45, 0.45, 0.15, 10, metal, x, 2.2, z);
     for (let i = 0; i < 9; i++) box(detail, 0.36, 0.035, 0.1, metal, x, 0.15 + i * 0.235, z + 1.87);
@@ -133,6 +146,11 @@ function furnish() {
       for (let k = -7; k < 8; k++) box(detail, 0.065, 1.08, 1.48, c, dx + k * 0.22, 0.54, dz);
       box(detail, 0.05, 0.96, 1.21, metal, dx - 1.77, 0.54, dz);
     }
+  }
+  for (const [pivot, group] of fittings) {
+    mergeStatic(group, []);
+    group.position.copy(pivot.position).negate();
+    pivot.add(group);
   }
   mergeStatic(detail, socks);
   scene.add(detail);
@@ -297,8 +315,10 @@ const routeSegments = mapSim.roads.flatMap((r) =>
 );
 function regionalRoadOrField(x, z) {
   if (inLake(x, z)) return true;
+  // Keep the unloading lane, container stacks and the southern bypass clear.
+  if (x > 31 && x < 70 && z > 33 && z < 52) return true;
   if (x > -80 && x < -16 && z > 40 && z < 72) return true;
-  if (Math.abs(x) < 170 && z < 135 && z > -181 && (Math.abs(x) > 74 || z < -58 || z > 58)) return true;
+  if (x > -146 && x < 226 && z < 135 && z > -254 && (Math.abs(x) > 74 || z < -58 || z > 58)) return true;
   for (let i = 1; i < mapSim.fields.length; i++) {
     const b = mapSim.fields[i];
     if (x > b.x - 56 && x < b.x + 85 && Math.abs(z - b.z) < 51) return true;
@@ -313,7 +333,7 @@ function regionalRoadOrField(x, z) {
 const doorsBySite = new Map();
 // Break each run before a road crossing, including the return lane.
 function perimeter(g, b, i) {
-  const [x0, x1, z0, z1] = i ? [-56, 85, -42, 53] : [-145, 169, -186, 140];
+  const [x0, x1, z0, z1] = i ? [-56, 85, -42, 53] : [-145, 224, -252, 140];
   for (const [x, z, X, Z] of [
     [x0, z0, x1, z0],
     [x1, z0, x1, z1],
@@ -379,6 +399,29 @@ function buildYard(g, b, L, lamp) {
     road(-85, 41, -85, 68);
     for (const lane of [49, 57]) road(-85, lane, -17, lane);
   }
+  if (!b.x) {
+    slab(g, 166, -33, 215, 34, 0.023, 0x85867d);
+    slab(g, 139, 44, 207, 72, 0.028, 0x686e68);
+    road(192, -33, 192, 39);
+    road(130, 39, 211, 39);
+    road(211, -187, 211, 102);
+    road(130, -187, 211, -187);
+    road(130, 94, 211, 94);
+    road(-130, -247, 135, -247);
+    road(-130, -247, -130, -175);
+    road(135, -247, 135, -175);
+    for (const dz of [-17, 7, 30]) road(192, dz, 204, dz);
+    for (const dz of [53.5, 62.5]) road(130, dz, 211, dz);
+    slab(g, 132, -77, 206, -40, 0.021, 0x8e9186);
+    road(130, -44, 211, -44);
+    for (let j = 0; j < 10; j++) {
+      box(g, 3.6, 1.35, 1.7, [0x586c76, 0x97503c, 0xb2a070][j % 3], 148 + j * 5, 0.7, -72);
+      lamp(147 + j * 5, -67);
+    }
+    textDecal(g, 'LIFT', 10, 3, 167, 0.08, -50, 0);
+    textDecal(g, '07N', 5, 3, -113, 0.08, -235, 0);
+    for (const dz of [-240, -235]) for (const x of [80, 86, 92]) box(g, 4, 1.4, 1.8, 0x807552, x, 0.73, dz);
+  }
   for (const q of L.pads.slice(L.posts)) {
     for (const sign of [-1, 1])
       deckLine(g, q.x - 2.3, q.z + sign * 2, q.x + 2.3, q.z + sign * 2, 0.08, 0xf1ddaa, 0.08);
@@ -440,7 +483,11 @@ function buildRegion() {
       link(44, -3, 44, 14);
       link(44, 14, 36, 14);
     } else {
-      link(78, -148, 78, 103);
+      link(78, -86, 78, 55);
+      const east = mapSim.eastTaxi;
+      link(east, -216, east, 103);
+      for (const dz of [-216, -148, 103]) link(78, dz, east, dz);
+      link(78, 55, east, 55);
       link(63, 37, 78, 37);
       link(64, -2, 78, -2);
       link(69, -86, 78, -86);
@@ -454,7 +501,7 @@ function buildRegion() {
     for (const [index, r] of L.strips.entries()) {
       if (!i && index < 2) continue;
       const { z, w, lane } = r,
-        sign = i ? b.z - 23 : [-106, -169, 82][index - 2];
+        sign = i ? b.z - 23 : [-106, -169, 82, -237][index - 2];
       const north = sign - 9,
         south = i ? b.z + 28 : z + 9;
       slab(g, x - w - 3, north, x + w + 3, south, 0.01, 0x868c6c);
@@ -465,6 +512,7 @@ function buildRegion() {
             ['09N', '27N'],
             ['08N', '26N'],
             ['08S', '26S'],
+            ['07N', '25N'],
           ][index - 2];
       buildRunway(g, { x0: x - w, x1: x + w, z, w: 4.4, td: x - w + 8 }, [names], lines, [], 1);
       for (const dx of [-w, -w * 0.5, 0, w * 0.5, w - 2]) {
@@ -500,6 +548,7 @@ function buildRegion() {
     buildYard(g, b, L, lamp);
     for (const site of L.sites) {
       const { x, z, kind } = site;
+      const firstPiece = g.children.length;
       if (!i && kind === 'hangar' && z > -30 && z < 0) {
         const old = PARKING.hangars.find((p) => p.x === x);
         if (old) doorsBySite.set(site.id, old.panels);
@@ -515,6 +564,7 @@ function buildRegion() {
         fieldDishes.set(site.id, dish);
         if (i) {
           dynamic.push(dish);
+          isolateStructure(g, dynamic, site, firstPiece);
           for (const sign of [-1, 1]) {
             const sl = buildSkyLight(g, b.x + sign * 39, b.z + sign * 17);
             BASE.skyLights.push(sl);
@@ -570,6 +620,7 @@ function buildRegion() {
         buildBuilding(g, x, z, 6, 5, 2.1, BASE.winMat, 0, kind === 'power' ? 0x847f72 : 0x999181);
         for (const dx of [-1.4, 1.4]) box(g, 1.1, 0.44, 1.6, 0x63696a, x + dx, 2.45, z);
       }
+      if (g.children.length > firstPiece && kind !== 'radar') isolateStructure(g, dynamic, site, firstPiece);
     }
     if (i) {
       slab(g, x - 27, b.z + 12, x + 13, b.z + 25, 0.03, 0x787c70);
@@ -706,7 +757,7 @@ const lakes = [
   [-346, -309, 96, 41],
   [-498, -269, 43, 31],
   [-145, 208, 58, 32],
-  [217, 74, 51, 21],
+  [317, -58, 51, 21],
   [465, 308, 79, 39],
   [-466, 327, 65, 30],
 ];

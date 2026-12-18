@@ -35,6 +35,9 @@ for (const [type, n] of [
     const resumed = new Region({}, JSON.parse(JSON.stringify(w.s)))
     for (const g of resumed.assigned(1, 'ground')) if (g.role === 'engineer') resumed.loss(g)
     strip(resumed, 1).hp = 0
+    // A fixed-wing carrier can now divert unless every nearby road is cut.
+    if (type === 'plane')
+      for (const seg of sections) if (seg.a === 1 || seg.b === 1) resumed.s.health[seg.i] = 0
     run(resumed, 265)
     expect(resumed.s.orders[0].arrived).toBe(0)
     expect(resumed.s.units.find((a) => a.id === aircraft.id).mode).toBe('liftCruise')
@@ -56,7 +59,7 @@ test('loss of an airlift only costs vehicles already aboard, releasing both sets
     run(w, 30)
     expect(w.s.orders).toHaveLength(0)
     expect(w.s.casualties.ground).toBe(loaded ? 3 : 0)
-    expect(w.room(1, 'ground')).toBe(layout[1].pads.length - 8)
+    expect(w.room(1, 'ground')).toBe(layout[1].pads.length - 9)
     expect(w.s.units.some((u) => u.carrier && !u.dead)).toBeFalsy()
   }
 })
@@ -88,7 +91,7 @@ test('maximum readiness commits every aircraft and sends help even when ordered 
   expect(w.assigned(0, 'air').every((u) => u.mode !== 'parked')).toBe(true)
   expect(new Set(w.s.units.filter((u) => u.cover === 0 && u.base !== 0).map((u) => u.base)).size).toBe(4)
   run(w, 330)
-  expect(w.assigned(0, 'air').filter((u) => u.flown || u.id <= 2).length).toBe(60)
+  expect(w.assigned(0, 'air').filter((u) => u.flown || u.id <= 2).length).toBe(76)
 })
 test('reported air units engage outside each base and retain the mission through withdrawal', () => {
   for (let i = 0; i < 5; i++) {
@@ -150,7 +153,7 @@ test('external ground help waits briefly at a busy edge instead of taking a cros
   const w = make()
   w.raid('ground', { ground: 2, objective: 'base' }, 1)
   const eta = w.eta(1, 'ground')
-  const id = w.order(1, 'ground', 1)
+  const id = w.sendBatch(1, 'ground', 1)
   const team = w.s.units.filter((u) => u.order === id || u.escort === id)
   expect(team.length).toBe(3)
   expect(team.every((u) => u.entry === 6 && u.at >= 42)).toBeTruthy()

@@ -299,7 +299,7 @@ function buildKC46(color) {
   const gr = gear(g, [[1.65, 0, 't'], [-0.1, 0.42, 'b4'], [-0.1, -0.42, 'b4']], 0.18);
   mergeStatic(g, [gr, boom]);
   let ext = 0;
-  return jetModel(g, gr, [], 0, 0, { more(dt, st) { ext = st.hoseOut || 0; boom.rotation.z = lerp(0.12, B.down, ext); boom.scale.x = lerp(0.75, 1, ext); } });
+  return jetModel(g, gr, [], 0, 0, { more(dt, st) { ext = st.hoseOut || 0; const rotate = smoothstep(0,0.72,ext), slide = smoothstep(0.18,1,ext); boom.rotation.z = lerp(0.06, B.down, rotate); boom.scale.x = lerp(0.32,1,slide); } });
 }
 
 /* ---------- C-130J family — 29.8 m, high wing, four six-bladed turboprops, beaver-tail ramp ----------

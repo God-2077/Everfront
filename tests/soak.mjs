@@ -33,7 +33,7 @@ for (let i = 0; i < 20 * 5400; i++) {
     // Preserve the previous bound for the original roster. The dedicated
     // logistics fleet has its own allocation and cannot grow unbounded.
     const staff = s.units.filter((u) => u.staff && !u.dead)
-    assert.ok(staff.length <= 21)
+    assert.ok(staff.length <= 27)
     assert.ok(active - staff.length < 340)
     assert.equal(new Set(staff.map((u) => u.base + '/' + u.slot)).size, staff.length)
     assert.ok(s.events.length <= 90)

@@ -45,6 +45,23 @@ test('3D contact, four propellers, cockpit controls and visible independent drop
   expect(latch.distance).toBeLessThan(0.01)
   expect(latch.tilt).toBeLessThan(0.002)
   await capture('connected')
+  const retract = await page.evaluate(() => {
+    const a = sandboxTest,
+      s = a.state(),
+      t = s.units.find((v) => v.receiver)
+    if (!t) return []
+    const extension = [t.boom]
+    a.command('recover')
+    for (let j = 0; j < 6; j++) {
+      a.simulate(0.5)
+      extension.push(t.boom)
+    }
+    return extension
+  })
+  expect(retract[0]).toBe(1)
+  expect(retract[1]).toBeLessThan(1)
+  expect(retract[4]).toBeGreaterThan(0)
+  expect(retract.at(-1)).toBe(0)
   const props = await page.evaluate(() => {
     const a = window.sandboxTest,
       s = a.state()

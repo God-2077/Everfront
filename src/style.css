@@ -1606,3 +1606,24 @@ kbd {
     right: 9px;
   }
 }
+
+.saveConflict {
+  position: fixed; inset:0; margin:auto; z-index:100; pointer-events:auto;
+  width:min(410px,90vw); padding:24px; border:1px solid #ffffff29; border-radius:14px;
+  background:#132024; color:#eff5f5; box-shadow:0 0 0 100vmax #06101499;
+}
+.saveConflict p {font-size:14px;color:#c6d2d5;line-height:1.75;margin:12px 0}
+.saveConflict button {display:block;padding:12px;width:100%}
+
+/* Keep the dispatch action accessible when the list of transport modes scrolls. */
+.drawer.order .inside > .primary {
+  position: sticky;
+  bottom: 0;
+  box-shadow: 0 9px 0 8px #121e24;
+}
+@media (min-height: 645px) {
+  .drawer.order { width: min(428px, calc(100vw - 2 * var(--pad))); }
+  .drawer.order .inside h3 { margin: 7px 0 4px; }
+  .drawer.order .segments button { min-height: 30px; padding-block: 5px; }
+  .drawer.order .inside .hint { margin-block: 6px; }
+}

@@ -684,9 +684,11 @@ function Options({ w }: { w: World }) {
       <p className="perf">
         {w.backend} · {w.fps} FPS · {w.calls} 次绘制
       </p>
-      <h3>本地存档</h3>
+      <h3>本地存档 · 第 {w.saveVersion} 版</h3>
       <p className="hint">
-        自动保存各基地编制、战损、道路与任务进度。刷新后，飞机和车队从上次保存的位置继续。
+        {w.saveBlocked
+          ? '旧档已保留，本局暂停保存。重置沙盘将删除旧档。'
+          : '自动保存基地编制、战损和任务进度，刷新后继续运行。'}
       </p>
       {reset ? (
         <div className="confirm">
@@ -724,7 +726,7 @@ function RegionPanel({ w, close, supply }: { w: World; close: () => void; supply
   const broken = w.roads.filter((r) => r.health < 2)
   return (
     <>
-      <h3>选择基地</h3>
+      <h3>区域指挥 · {w.bases[w.commandBase]?.name ?? '后备指挥部'}</h3>
       <div className="baseList">
         {w.bases.map((v, i) => (
           <button key={i} className={w.selected === i ? 'here' : ''} onClick={cmd('base', i)}>
@@ -798,7 +800,7 @@ function RegionPanel({ w, close, supply }: { w: World; close: () => void; supply
       {w.orders.map((o) => (
         <div key={o.id} className="routeTask">
           <b>
-            {o.from < 0 ? '外部' : w.bases[o.from].name} → {w.bases[o.base].name}{' '}
+            {o.from < 0 ? '统筹外援' : w.bases[o.from].name} → {w.bases[o.base].name}{' '}
             <small>
               {o.kind === 'air' ? '飞机' : '车辆'} {o.arrived}/{o.total} 已到
             </small>
@@ -811,7 +813,7 @@ function RegionPanel({ w, close, supply }: { w: World; close: () => void; supply
                 : o.via === 'cross'
                   ? '越野调动 · '
                   : ''}
-            预计 {etaText(o.seconds)} · 途中损失 {o.lost}
+            {o.batch ? '批次 ' + o.batch + ' · ' : ''}预计 {etaText(o.seconds)} · 途中损失 {o.lost}
           </p>
           {o.members
             .map((id) => w.list.find((u) => u.id === 'u' + id))
@@ -860,7 +862,7 @@ function Intervention({ w, raid, close }: { w: World; raid: boolean; close: () =
   const [type, setType] = useState<Mission>(raid ? 'mixed' : w.room.air ? 'air' : 'ground')
   const [scale, setScale] = useState(raid ? 2 : 3)
   const [source, setSource] = useState(-1)
-  const [via, setVia] = useState('road')
+  const [via, setVia] = useState('auto')
   const [air, setAir] = useState('4')
   const [ground, setGround] = useState('3')
   const [side, setSide] = useState('auto')
@@ -891,7 +893,7 @@ function Intervention({ w, raid, close }: { w: World; raid: boolean; close: () =
     ((type !== 'ground' && !valid(String(planes), maxAir)) ||
       (type !== 'air' && !valid(String(cars), maxGround)) ||
       (custom && roles.some(([k]) => (mix[k] || 0) < 0 || !Number.isInteger(mix[k] || 0))))
-  const from = source === w.selected ? -1 : source
+  const from = source === w.selected || (source === -1 && w.selected !== 0) ? -2 : source
   const base = w.bases[w.selected]
   const choices = raid
     ? ([
@@ -902,19 +904,16 @@ function Intervention({ w, raid, close }: { w: World; raid: boolean; close: () =
     : ([
         ['air', '空中增援', Plane],
         ['ground', '地面增援', Truck],
+        ['mixed', '联合增援', Radar],
       ] as const)
-  const k = type as Order
-  const journey = !raid && from >= 0 && type === 'ground' ? via : 'road'
+  const k: Order = type === 'ground' ? 'ground' : 'air'
+  const journey = type === 'mixed' || from === -2 ? 'auto' : !raid && type === 'ground' ? via : 'road'
   const flyingCargo = journey === 'plane' || journey === 'heli'
-  const transport = !flyingCargo ? null : w.bases[from].lift[journey === 'plane' ? 0 : 1]
-  const capacity = !flyingCargo ? Infinity : !transport ? 0 : journey === 'heli' ? 2 : 3
-  const room = raid
-    ? 3
-    : from < 0
-      ? base.room[k]
-      : base.room[k]
-        ? Math.min(w.bases[from].available[k], base.transferRoom[k], capacity)
-        : 0
+  const transport = !flyingCargo || from < 0 ? null : w.bases[from].lift[journey === 'plane' ? 0 : 1]
+  const capacity = !flyingCargo || from < 0 ? Infinity : !transport ? 0 : journey === 'heli' ? 2 : 3
+  const free = (key: Order) =>
+    from < 0 ? base.room[key] : Math.min(w.bases[from].available[key], base.transferRoom[key], capacity)
+  const room = raid ? 3 : Math.min(24, type === 'mixed' ? Math.min(free('ground'), free('air')) : free(k))
   const value = Math.min(scale, room)
   return (
     <>
@@ -924,9 +923,14 @@ function Intervention({ w, raid, close }: { w: World; raid: boolean; close: () =
         <>
           <h3>部队来源</h3>
           <div className="segments">
-            <button onClick={() => setSource(-1)} className={from < 0 ? 'selected' : ''}>
-              外部
+            <button onClick={() => setSource(-2)} className={from === -2 ? 'selected' : ''}>
+              统筹
             </button>
+            {w.selected === 0 && (
+              <button onClick={() => setSource(-1)} className={from === -1 ? 'selected' : ''}>
+                外部
+              </button>
+            )}
             {w.bases.map(
               (b, i) =>
                 i !== w.selected && (
@@ -954,26 +958,32 @@ function Intervention({ w, raid, close }: { w: World; raid: boolean; close: () =
           </button>
         ))}
       </div>
-      {!raid && from >= 0 && type === 'ground' && (
+      {!raid && from !== -2 && type === 'ground' && (
         <>
           <h3>运输方式</h3>
           <div className="segments via">
-            {['road', 'cross', 'plane', 'heli'].map((mode, i) => (
-              <button key={mode} className={mode === via ? 'selected' : ''} onClick={() => setVia(mode)}>
-                {['地面车队', '越野直达', '运输机', '运输直升机'][i]}
-              </button>
-            ))}
+            {(from < 0 ? ['auto', 'road', 'plane', 'heli'] : ['auto', 'road', 'cross', 'plane', 'heli']).map(
+              (mode) => (
+                <button key={mode} className={mode === via ? 'selected' : ''} onClick={() => setVia(mode)}>
+                  {
+                    { auto: '自动', road: '车队', cross: '越野直达', plane: '运输机', heli: '运输直升机' }[
+                      mode
+                    ]
+                  }
+                </button>
+              ),
+            )}
           </div>
           {journey === 'cross' && (
             <p className="hint">直接驶向目标基地，不受路况影响，速度约为完好道路的六成。</p>
           )}
-          {flyingCargo && (
+          {flyingCargo && from >= 0 && (
             <p className="hint">
               {transport
                 ? (w.list.find((u) => u.id === 'u' + transport)?.name ?? '运输队') +
                   ' 最多接运 ' +
                   capacity +
-                  ' 辆，装卸需可用跑道。'
+                  (journey === 'plane' ? ' 辆，目标跑道全毁时可改降公路。' : ' 辆，装卸需可用跑道。')
                 : '当前没有空闲运力，可等待返场或改用地面车队。'}
             </p>
           )}
@@ -981,7 +991,7 @@ function Intervention({ w, raid, close }: { w: World; raid: boolean; close: () =
       )}
       <h3>{raid ? '编队规模' : from < 0 ? '增援数量' : '调动数量'}</h3>
       <div className="segments">
-        {[1, 2, 3].map((k) => (
+        {(raid ? [1, 2, 3] : [1, 2, 3, 6, 12, 24]).map((k) => (
           <button
             key={k}
             disabled={k > room}
@@ -1000,7 +1010,9 @@ function Intervention({ w, raid, close }: { w: World; raid: boolean; close: () =
               }
             }}
           >
-            {raid ? ['小型', '中型', '大型'][k - 1] : k + (type === 'air' ? ' 架' : ' 辆')}
+            {raid
+              ? ['小型', '中型', '大型'][k - 1]
+              : (type === 'mixed' ? '各' : '') + k + (type === 'mixed' ? '' : type === 'air' ? ' 架' : ' 辆')}
           </button>
         ))}
       </div>
@@ -1113,17 +1125,25 @@ function Intervention({ w, raid, close }: { w: World; raid: boolean; close: () =
       ) : (
         <>
           <p className="hint">
-            {from >= 0
-              ? '调动现有部队，保留单位编号，全域兵力不变。'
-              : type === 'air'
-                ? '外部飞机从边界进场，抵达后优先补损。'
-                : '车队沿外线驶入，可能因道路损毁而延误或途中损失。'}
+            {from === -2
+              ? '由区域指挥部按可调兵力分批调入，保留各站防御力量。区域不足时统一申请外援。'
+              : type === 'mixed'
+                ? '飞机与车辆按相同数量分批出动。'
+                : from >= 0
+                  ? '调动现有部队，保留单位编号，全域兵力不变。'
+                  : type === 'air'
+                    ? '外部飞机从边界进场，抵达后优先补损。'
+                    : '外援从边界进入。自动运输优先空运，超出运力的车辆由公路接续。'}
           </p>
           <div className="orderInfo">
             {room
               ? from >= 0
                 ? '跨站调入 · ' + w.bases[from].name
-                : '预计 ' + etaText(base.eta[k] + (value - 1) * (k === 'air' ? 0.5 : 0.15))
+                : from === -2
+                  ? '区域联合调配'
+                  : journey === 'auto' || flyingCargo
+                    ? '运输分批到达'
+                    : '预计 ' + etaText(base.eta[k] + (value - 1) * (k === 'air' ? 0.5 : 0.15))
               : w.orders.some((o) => o.base === w.selected && o.kind === type)
                 ? '该类部队正在途中'
                 : from >= 0
@@ -1150,7 +1170,6 @@ function Intervention({ w, raid, close }: { w: World; raid: boolean; close: () =
               escort,
               mix: custom ? Object.fromEntries(roles.map(([k]) => [k, mix[k] || 0])) : undefined,
             })
-          else if (from < 0) command('order', type, value)
           else command('transfer', type, { from, count: value, via: journey })
           close()
         }}
@@ -1227,6 +1246,7 @@ function Drawer({
 export function App({ w }: { w: World }) {
   const [panel, setPanel] = useState<Panel>(null)
   const [tab, setTab] = useState<Kind>('air')
+  const [keepSave, setKeepSave] = useState(false)
   const [full, setFull] = useState(false)
   const close = () => setPanel(null)
   const toggle = (p: Panel) => setPanel((old) => (old === p ? null : p))
@@ -1340,7 +1360,9 @@ export function App({ w }: { w: World }) {
             <PackagePlus size={16} />
             {w.bases[o.base].name} ·{' '}
             {o.from < 0
-              ? orderNames[o.kind]
+              ? o.transport
+                ? '外部空运'
+                : orderNames[o.kind]
               : o.via === 'cross'
                 ? '越野调动'
                 : o.via
@@ -1502,6 +1524,19 @@ export function App({ w }: { w: World }) {
             <Intervention w={w} raid={panel === 'raid'} close={close} />
           )}
         </Drawer>
+      )}
+      {w.saveBlocked && !keepSave && (
+        <dialog open className="saveConflict" aria-label="存档版本不兼容">
+          <h3>旧存档无法载入</h3>
+          <p>
+            当前沙盘使用第 {w.saveVersion}{' '}
+            版存档。检测到旧版或受损数据，已暂停自动保存。删除后将开始新沙盘，此操作无法撤销。
+          </p>
+          <button onClick={() => setKeepSave(true)}>保留旧档，临时游玩</button>
+          <button className="primary red" onClick={() => command('reset')}>
+            删除旧档并重新开始
+          </button>
+        </dialog>
       )}
     </main>
   )

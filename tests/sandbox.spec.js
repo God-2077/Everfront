@@ -30,7 +30,7 @@ test('autonomous patrol, real casualties, repairs, saved losses and requested re
   await boot(page)
   const initial = await read(page)
   expect(initial.airborne).toBe(10)
-  expect(initial.bases.map((b) => b.air)).toEqual([60, 10, 10, 10, 10])
+  expect(initial.bases.map((b) => b.air)).toEqual([76, 10, 10, 10, 10])
   await act(page, 'option', 'pressure', 0)
   await act(page, 'option', 'autoSupply', false)
   await page.evaluate(() => sandboxTest.damage())
@@ -66,7 +66,7 @@ test('reinforcements expand the roster and finite parking survives maximum occup
   await act(page, 'option', 'pressure', 0)
   const start = await read(page)
   let w = start
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < Math.ceil(Math.max(start.room.air, start.room.ground) / 3); i++) {
     await act(page, 'order', 'air', 3)
     await act(page, 'order', 'ground', 3)
     w = await waitForDelivery(page)
@@ -173,6 +173,7 @@ test('regional controls, destination reservations, crew visibility and manual tr
   await btn('调入部队或申请外援').click()
   await btn('松岭').last().click()
   await btn('地面增援').click()
+  await btn('车队').click()
   await btn('确认调动').click()
   const start = await read(page)
   expect(start.selected).toBe(1)
@@ -186,8 +187,8 @@ test('regional controls, destination reservations, crew visibility and manual tr
   await expect(page.locator('.follow')).toBeVisible()
   const done = await waitForDelivery(page)
   expect(done.ground).toBe(start.ground)
-  expect(done.bases[0].groundCount).toBe(33)
-  expect(done.bases[1].groundCount).toBe(11)
+  expect(done.bases[0].groundCount).toBe(49)
+  expect(done.bases[1].groundCount).toBe(12)
   expect(done.orders).toHaveLength(0)
 })
 
@@ -269,7 +270,7 @@ test('response progress, focus links and pooled effects survive a time-lapse fra
   expect(info.darts).toBeGreaterThan(0)
   expect(info.tracking).toBeGreaterThan(0)
   expect(info.rigs).toBeGreaterThan(0)
-  expect(info).toMatchObject({ fixed: 5, dishes: 5, lights: 12 })
+  expect(info).toMatchObject({ fixed: 6, dishes: 5, lights: 12 })
   const pose = await page.evaluate(() => {
     const u = sandboxTest.state().units.find((u) => u.role === 'flak' && u.track)
     return { mount: u.mount, expectedTilt: u.tilt, ...sandboxTest.rigPose(u.id) }

@@ -1,5 +1,5 @@
 import { fields, point, dist, clamp, X, Z, sections } from './map.js'
-import { spend, empty } from './stores.js'
+import { spend, empty, weaponBlocked } from './stores.js'
 import { profile } from './theater.js'
 import { canTarget, sight, surface } from './targets.js'
 import { beginBurst } from './pulses.js'
@@ -117,8 +117,7 @@ export function cueMount(world, u, t) {
     !canTarget(u, t) ||
     !t.id ||
     !profile(u).reach ||
-    u.service ||
-    u.waitFor ||
+    weaponBlocked(u) ||
     empty(u) ||
     dist(u, t.center || t) > profile(u).reach ||
     u.cool > world.s.t ||
@@ -145,8 +144,7 @@ function pose(world, u, dt) {
   const at = v && sight(u, v.center || v)
   if (
     !canTarget(u, v) ||
-    u.service ||
-    u.waitFor ||
+    weaponBlocked(u) ||
     empty(u) ||
     v.hp === 0 ||
     v.dead ||
@@ -178,7 +176,7 @@ function pose(world, u, dt) {
     u.cool = s.t + (u.role === 'flak' ? 0.15 : 2.6)
   } else {
     u.flashAt = s.t
-    u.cool = s.t + (u.role === 'shield' ? 3 + world.rand() * 1.5 : 6 + world.rand() * 4)
+    u.cool = s.t + (u.role === 'shield' ? 2 + world.rand() : 3.2 + world.rand() * 1.5)
     castArc(world, u, v, 0.31)
   }
 }

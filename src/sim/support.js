@@ -28,8 +28,8 @@ export function initSupport(w) {
   for (const [i, b] of s.bases.entries()) {
     b.control ??= 100
     b.relief ??= 0
-    b.fuel ??= i ? 2100 : 6500
-    b.ammo ??= i ? 3200 : 9600
+    b.fuel ??= i ? 2100 : 10800
+    b.ammo ??= i ? 3200 : 15600
     b.missingStaff ??= {}
     if (!s.serviceVersion) for (const slot of layout[i].bays.keys()) dispatchStaff(w, i, slot, true)
     for (const p of facilities(s, i)) {
@@ -66,8 +66,10 @@ function addJob(w, u, type) {
   if (!u.waitFor) {
     u.waitFor = type
     u.requestAt = w.s.t
-    delete u.track
-    delete u.burst
+    if (type !== 'ammo' || !['shield', 'flak', 'battery'].includes(u.role)) {
+      delete u.track
+      delete u.burst
+    }
   }
 }
 export function scramble(w, air, b, inbound) {
@@ -220,24 +222,27 @@ function assess(w, u) {
     addJob(w, u, type)
   } else delete u.needHome
 }
-function planStation(w, i, b) {
-  const s = w.s,
-    sites = facilities(s, i),
-    units = s.units.filter((v) => !v.enemy && !v.dead && v.base === i)
-  const depot = (type) => sites.find((p) => p.kind === type && p.hp > 0)
+export function restoreStaff(w, i, b) {
+  const s = w.s
   for (const [slot, at] of Object.entries(b.missingStaff)) {
     if (s.settings.autoSupply && s.t >= at) {
       dispatchStaff(w, i, +slot, false)
       delete b.missingStaff[slot]
     }
   }
+}
+function planStation(w, i, b) {
+  const s = w.s,
+    sites = facilities(s, i),
+    units = s.units.filter((v) => !v.enemy && !v.dead && v.base === i)
+  const depot = (type) => sites.find((p) => p.kind === type && p.hp > 0)
   if (b.occupied) return
   for (const [kind, key, rate, max] of [
-    ['fuel', 'fuel', 5, i ? 2100 : 6500],
-    ['store', 'ammo', 8, i ? 3200 : 9600],
+    ['fuel', 'fuel', 5, i ? 2100 : 10800],
+    ['store', 'ammo', 8, i ? 3200 : 15600],
   ]) {
-    const p = depot(kind)
-    if (p) b[key] = Math.min(max, b[key] + (rate * p.hp) / 100)
+    const health = sites.reduce((n, p) => n + (p.kind === kind ? p.hp : 0), 0)
+    if (health) b[key] = Math.min(max, b[key] + (rate * health) / 100)
   }
   const drivers = units.filter(
     (u) =>
@@ -250,8 +255,8 @@ function planStation(w, i, b) {
       .map((u) => u.service.bay)
       .filter(Boolean),
   )
-  const battery = depot('battery')
-  if (battery && lowAmmo(battery) && !battery.service) addJob(w, battery, 'ammo')
+  for (const battery of sites.filter((p) => p.kind === 'battery' && p.hp > 0))
+    if (battery && lowAmmo(battery) && !battery.service) addJob(w, battery, 'ammo')
   const queue = [...units, ...sites]
     .filter((u) => u.waitFor && !u.service && u.hp > 0)
     .sort((a, b) => a.requestAt - b.requestAt)
@@ -297,7 +302,9 @@ function planStation(w, i, b) {
       continue
     }
     if (d.reloadRequested || (d.capacity && d.stock < d.capacity * 0.45) || d.fuel < d.tank * 0.3) {
-      const p = depot(depotKind[d.role])
+      const p = sites
+        .filter((p) => p.kind === depotKind[d.role] && p.hp && !used.has(p.id))
+        .sort((a, b) => dist(a, d) - dist(b, d))[0]
       if (p && !used.has(p.id)) {
         used.add(p.id)
         d.mode = 'idle'
@@ -359,17 +366,20 @@ function supply(w, d, u, dt) {
     if (u.heli) {
       // Connect from the perimeter. A hose may reach an inner stand, a truck may not.
       const b = fields[u.base]
-      const z = u.base ? b.z + 24 : u.z <= 38 ? 26 : 50
+      const z = u.base ? b.z + 24 : u.z < 0 ? u.z + 6 : u.z <= 38 ? 26 : 50
       const stop = point(u.x, z)
       if (dist(d, stop) > 1.7 && !move(d, stop, 6, dt)) return
     } else {
-      const h = Math.atan2(d.z - u.z, d.x - u.x)
+      // Stay off the taxi lane at the nose of a parked aircraft.
+      const h = u.kind === 'air' && u.mode === 'parked' ? -Math.PI / 2 : Math.atan2(d.z - u.z, d.x - u.x)
       const stop = point(u.x + Math.cos(h) * 3.8, u.z + Math.sin(h) * 3.8)
       if (dist(d, u) > 5.5 && !move(d, stop, 6, dt)) return
     }
     job.stage = u.service.stage = 'work'
   }
-  const depot = w.s.sites.find((p) => p.base === d.base && p.kind === depotKind[type])
+  const depot = w.s.sites
+    .filter((p) => p.base === d.base && p.kind === depotKind[type])
+    .sort((a, b) => b.hp - a.hp)[0]
   if (!depot?.hp || b.occupied) {
     d.task = '等待设施恢复'
     u.service.text = d.task

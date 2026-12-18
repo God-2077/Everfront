@@ -125,6 +125,7 @@ function syncActors(dt) {
     if (list) for (const q of list) q.g.position.x = lerp(q.x0, q.x1, p.door || 0);
   }
   updateDamageModels();
+  syncStructures();
   const present = new Set();
   AIRCRAFT.length = 0;
   const strategic = CFG.zoom <= sceneLimit();
@@ -174,6 +175,7 @@ function syncActors(dt) {
       a.fwd.set(Math.cos(u.h), 0, Math.sin(u.h));
       a.v = u.v;
       a.gearDown = u.y < 4;
+      a.rampT = u.mode === 'loading' || u.mode === 'unloading' ? 1 : 0;
       a.glow = u.mode === 'roll' || u.mode === 'climb' ? 0.95 : u.y > 2 ? 0.36 : 0;
       if (u.mode !== 'parked') a.rotorAng += dt * 30;
       a.engineOn = !u.dead && !['parked', 'queued'].includes(u.mode);
@@ -584,17 +586,14 @@ function syncEffects(dt) {
     comets.visible = comets.count > 0;
     if (comets.visible) comets.instanceMatrix.needsUpdate = true;
   }
-  for (const p of [...world.s.units, ...world.s.sites]) {
+  damageParticles(dt);
+  for (const p of world.s.units) {
     if (p.mode === 'fall' && Math.random() < dt * 24) {
       const at = new V3(p.x, p.y, p.z);
       FX.smoke.spawn(at, { life: 2, s0: 0.64, s1: 2.6, a0: 0.72, color: 0x302d2d, v: new V3(-0.6, 0.85, 0) });
       FX.fire.spawn(at, { w: 0.78, w1: 0.28, h: 1.2, life: 0.26, a0: 0.94 });
     }
-    if (
-      (p.mode === 'wreck' ||
-        (p.hp < 100 && (p.strip != null || p.kind === 'battery' || p.kind === 'radar'))) &&
-      Math.random() < dt * 2
-    ) {
+    if (p.mode === 'wreck' && Math.random() < dt * 2) {
       FX.smoke.spawn(new V3(p.x, 1, p.z), {
         life: 5,
         s0: 0.65,

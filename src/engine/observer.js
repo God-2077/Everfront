@@ -227,10 +227,14 @@ function updateView(dt) {
   }
   updateCamera();
   eyeView();
-  if (CFG.zoom < 30) {
-    scene.fog.near = 50000;
-    scene.fog.far = 75000;
-  }
+  // The perspective blend moves the eye thousands of units back near 23°.
+  // Fog distances are view-space depths, not distances from the focus.
+  const depth = view.nearView ? camera.position.distanceTo(CAM_TGT) : CAM_D;
+  const weather = WEATHER.fog ** 2;
+  const span = Math.max(48, camera.top * 2);
+  const farView = 1 - smoothstep(10, 36, CFG.zoom);
+  scene.fog.near = depth - lerp(12, span * 0.32, weather) + farView * 50000;
+  scene.fog.far = depth + lerp(Math.max(260, span * 2.5), span * 1.4, weather) + farView * 75000;
   camera.updateMatrixWorld();
 }
 function moveMap(dx, dy) {
@@ -837,7 +841,12 @@ function eyeView() {
   camera.lookAt(camera.position.clone().sub(axis));
   eye.fov = (2 * Math.atan2(camera.top, d)) / DEG;
   eye.aspect = innerWidth / innerHeight;
-  eye.near = camera.near = Math.max(0.075, d * 0.001);
+  // Protect sub-centimetre pavement layers at long lens distances.
+  eye.near = camera.near = Math.max(
+    0.12,
+    d - Math.max(camera.top * 6, 80),
+    Math.min(d * 0.12, camera.position.y * 0.55),
+  );
   eye.far = camera.far = d + Math.max(1600, camera.top * 7);
   eye.coordinateSystem = camera.coordinateSystem;
   eye.updateProjectionMatrix();

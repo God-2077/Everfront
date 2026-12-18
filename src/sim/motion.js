@@ -1,6 +1,7 @@
 import {
   clamp,
   groundPace,
+  eastTaxi,
   outerLane,
   dist,
   fields,
@@ -155,9 +156,11 @@ export function circle(at, t, r, phase = 0) {
 }
 // A join to the final approach, matching both tangents, even when arriving
 // from the far side of the field. Sample by arc length rather than time.
-export function approach(u, s) {
-  const x = s.x - s.w - 37,
-    z = s.z
+export function approach(u, s, h = 0) {
+  const dx = Math.cos(h),
+    dz = Math.sin(h)
+  const x = s.x - (s.w + 37) * dx,
+    z = s.z - (s.w + 37) * dz
   const length = dist(u, { x, z })
   const lead = Math.min(36, length * 0.33)
   const ax = u.x + Math.cos(u.h) * lead,
@@ -167,20 +170,79 @@ export function approach(u, s) {
     const t = i / 48,
       k = 1 - t
     u.path.push([
-      k * k * k * u.x + 3 * t * k * k * ax + 3 * t * t * k * (x - 32) + t * t * t * x,
-      k * k * k * u.z + 3 * t * k * k * az + 3 * t * t * k * z + t * t * t * z,
+      k * k * k * u.x + 3 * t * k * k * ax + 3 * t * t * k * (x - 32 * dx) + t * t * t * x,
+      k * k * k * u.z + 3 * t * k * k * az + 3 * t * t * k * (z - 32 * dz) + t * t * t * z,
       k * u.y + t * 8,
       13 - t * 3,
     ])
   }
-  u.path.push([s.x - s.w + 6, z, 0, 9], [s.x + s.w - 19, z, 0, 8], [s.x + s.w - 3, z, 0, 3])
+  for (const [d, v] of [
+    [6 - s.w, 9],
+    [s.w - 19, s.w > 90 ? 12 : 10],
+    [s.w - 3, 3],
+  ])
+    u.path.push([s.x + d * dx, s.z + d * dz, 0, v])
 }
 // Both central strips share the curved approach. Stagger entry only while
 // the preceding aircraft still occupies that curve, not during touchdown.
 export function approachBusy(world, base, strip) {
+  const field = layout[base].strips[strip]
+  // A shared exit must have space to clear a full landing roll. The departure
+  // threshold can still admit another aircraft behind a departing flight.
+  const merging = !base && strip < 2
+  let arrivals = 0
+  for (const u of world.traffic) {
+    if (u.dead || u.gone || u.kind !== 'air' || u.heli || (u.liftStripBase ?? u.base) !== base) continue
+    if (!['approach', 'final', 'liftFinal', 'taxiIn', 'loadTaxi'].includes(u.mode)) continue
+    if (
+      u.y < 1 &&
+      Math.abs(u.x - field.x - field.w) < 9 &&
+      Math.abs(u.z - field.lane) < (merging ? 29 : 14)
+    ) {
+      if (u.v < 0.2 || ['taxiIn', 'loadTaxi'].includes(u.mode)) return true
+    }
+    if ((u.strip === strip || (merging && u.strip >= 0 && u.strip < 2)) && ++arrivals >= 2) return true
+  }
   if (base || strip > 1) return false
   const other = world.byId.get(world.s.bases[base].taken[1 - strip])
   return other && (other.mode === 'approach' || other.mode === 'liftFinal') && other.path?.length > 3
+}
+export function connector(from, to) {
+  const x = (z) => (z === -216 || z === -148 || z === 103 ? eastTaxi : 78)
+  const a = x(from),
+    b = x(to)
+  return [
+    [a, from, 0, 6],
+    ...(a === b
+      ? []
+      : [
+          [a, 55, 0, 6],
+          [b, 55, 0, 6],
+        ]),
+    [b, to, 0, 6],
+  ]
+}
+// The two central runways cross the same eastbound clearance line.
+export function mustYieldExit(world, u) {
+  if ((u.liftStripBase ?? u.base) !== 0 || u.strip < 0 || u.strip > 1 || u.x < 52 || u.y > 1) return false
+  const b = world.s.bases[0],
+    owner = world.byId.get(b.exitOwner)
+  if (owner && owner !== u && !owner.dead && owner.x >= 57 && owner.z > 1 && owner.y < 1) {
+    u.v = 0
+    return true
+  }
+  if (
+    owner &&
+    owner !== u &&
+    !owner.dead &&
+    owner.x >= 52 &&
+    owner.z > 1 &&
+    owner.y < 1 &&
+    ['approach', 'liftFinal'].includes(owner.mode)
+  )
+    return true
+  b.exitOwner = u.id
+  return false
 }
 function freeStrip(world, u, landing) {
   const b = world.s.bases[u.base]
@@ -202,6 +264,8 @@ function freeStrip(world, u, landing) {
     else return null
     if (i < 0) return null
   }
+  if (landing && b.airliftSlot?.until > world.s.t && b.airliftSlot.lane === strips[i].lane) return null
+  if (landing && world.byId.get(b.apron)?.lift?.mergeLane === strips[slotPos(u).s].lane) return null
   if (landing && approachBusy(world, u.base, i)) return null
   if (landing) b.arrivals[i] = world.s.t + 6
   b.taken[i] = u.id
@@ -238,6 +302,7 @@ export function moveAir(world, u, dt) {
   const { s } = world,
     pad = slotPos(u),
     { mode } = u
+  if (u.screen) return world.screenFlight(u, dt)
   if (u.relief && u.escort) {
     const dest = fields[u.base],
       b = s.bases[u.base]
@@ -282,6 +347,19 @@ export function moveAir(world, u, dt) {
       return
     }
     const strip = layout[u.base].strips[pad.s]
+    if (!world.operable(u.base, pad.s) && !(u.base === 0 && pad.s === 0 && world.operable(0, 1))) return
+    const held = s.bases[u.base].airliftSlot
+    if (held?.until > s.t && held.lane === strip.lane) return
+    const carrier = world.byId.get(s.bases[u.base].apron)
+    if (
+      carrier &&
+      !carrier.dead &&
+      carrier.lift &&
+      !carrier.heli &&
+      (carrier.lift.mergeLane === strip.lane ||
+        (carrier.mode === 'liftRoll' && layout[u.base].strips[carrier.strip]?.lane === strip.lane))
+    )
+      return
     if (s.bases[u.base].taxi[pad.s] > s.t) return
     // Reserve the merge before leaving the stand. Waiting on the lane
     // itself can trap an aircraft already travelling west.
@@ -429,6 +507,7 @@ export function moveAir(world, u, dt) {
       return
     }
     if (!u.heli && u.y <= 0.01) openThreshold(world, u)
+    if (!u.heli && mustYieldExit(world, u)) return
     if (!along(u, dt)) return
     if (u.heli) {
       park(world, u)
@@ -438,13 +517,7 @@ export function moveAir(world, u, dt) {
     u.mode = 'taxiIn'
     const x = !u.base && u.strip < 2 ? 64 : strip.x + strip.w - 2
     const lane = layout[u.base].strips[pad.s].lane
-    const transfer =
-      lane === strip.lane
-        ? []
-        : [
-            [78, strip.lane, 0, 6],
-            [78, lane, 0, 6],
-          ]
+    const transfer = lane === strip.lane ? [] : connector(strip.lane, lane)
     u.path = taxiPath(u, [
       [x, strip.z, 0, 3],
       [x, strip.lane, 0, 3],
