@@ -43,7 +43,7 @@ export const airStates = new Set([
 export const airborne = (u) =>
   u.kind === 'air' && (airStates.has(u.mode) || (u.mode === 'liftRoll' && u.y > 0))
 import { outOfService } from './stores.js'
-import { drive, taxiClear } from './streets.js'
+import { drive, taxiClear, taxiRadius } from './streets.js'
 export const canLaunch = (u) =>
   !outOfService(u) && !u.manual && u.kind === 'air' && u.mode === 'parked' && !u.order && !u.lift
 export const canLand = (u) =>
@@ -282,20 +282,23 @@ export function mustYieldExit(world, u) {
   if ((u.liftStripBase ?? u.base) !== 0 || u.strip < 0 || u.strip > 1 || u.x < 52 || u.y > 1) return false
   const b = world.s.bases[0],
     owner = world.byId.get(b.exitOwner)
-  if (owner && owner !== u && !owner.dead && owner.x >= 57 && owner.z > 1 && owner.y < 1) {
-    u.v = 0
-    return true
-  }
+  // Hold the junction through the turn, including the last few metres
+  // on the parallel lane. A carrier at the cargo stand no longer owns it.
   if (
     owner &&
     owner !== u &&
     !owner.dead &&
+    !owner.gone &&
     owner.x >= 52 &&
-    owner.z > 1 &&
+    owner.x < 71 &&
+    owner.z >= -2.1 &&
+    owner.z <= 23 &&
     owner.y < 1 &&
-    ['approach', 'liftFinal'].includes(owner.mode)
-  )
+    (landingRoll(owner) || (owner.x > 56 && ['taxiIn', 'loadTaxi'].includes(owner.mode)))
+  ) {
+    u.v = 0
     return true
+  }
   b.exitOwner = u.id
   return false
 }
@@ -307,8 +310,7 @@ export function holdingPoint(u) {
 // Choose a turnoff once, at touchdown. The central pair has a different
 // pavement layout. Transfers and heavy aircraft use the full-length roll.
 function chooseTurnoff(world, u, pad) {
-  if (u.strip !== pad.s || (!u.base && u.strip < 2) || ['c130', 'c17', 'kc46', 'e3'].includes(u.role))
-    return
+  if (u.strip !== pad.s || (!u.base && u.strip < 2) || ['c130', 'c17', 'kc46', 'e3'].includes(u.role)) return
   const r = layout[u.base].strips[u.strip]
   // These are the two intermediate links painted by buildRegion.
   for (const x of [r.x, r.x + r.w / 2]) {
@@ -447,7 +449,7 @@ export function moveAir(world, u, dt) {
           v.y < 1 &&
           (Math.abs(v.z - strip.lane) < 5 || (v.mode === 'taxi' && Math.abs(v.z - strip.lane) < 10)) &&
           v.x > u.x - 11 &&
-          v.x < u.x + 19,
+          v.x < u.x + (taxiRadius(u) > 2 || taxiRadius(v) > 2 ? 32 : 19),
       )
     )
       return
@@ -458,15 +460,6 @@ export function moveAir(world, u, dt) {
       [strip.x - strip.w + 3, strip.lane, 0, 5.5],
     ])
   } else if (mode === 'taxi') {
-    // Stay outside the turning envelope if a later arrival reaches
-    // this merge after we have left the parking stand.
-    const lane = layout[u.base].strips[pad.s].lane
-    if (
-      lane - u.z >= 4 &&
-      lane - u.z < 5 &&
-      world.traffic.some((v) => v !== u && Math.abs(v.z - lane) < 4 && v.x > u.x - 5 && v.x < u.x + 14)
-    )
-      return
     // Keep the queue spaced on the taxiway.
     if (
       world.traffic.some(
@@ -476,10 +469,12 @@ export function moveAir(world, u, dt) {
           v.mode === 'taxi' &&
           Math.abs(v.z - u.z) < 1.2 &&
           (v.x < u.x || (v.x === u.x && v.id < u.id)) &&
-          u.x - v.x < 4.5,
+          u.x - v.x < taxiRadius(u) + taxiRadius(v) + 0.85,
       )
-    )
+    ) {
+      u.v = 0
       return
+    }
     // The tower sequences this queue head together with returning flights.
     if (along(u, dt)) u.v = 0
   } else if (mode === 'roll') {

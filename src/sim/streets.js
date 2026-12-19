@@ -208,6 +208,10 @@ function detour(u, p, c, blocks) {
   c.path = path
   c.goal = { x: p.x, z: p.z }
 }
+// Half of the larger of length and span at the rendered scale, with
+// clearance for the tail and wing tips as the aircraft turns.
+const taxiRadii = { e3: 2.85, kc46: 3.05, c130: 2.45, c17: 3.2 }
+export const taxiRadius = (u) => taxiRadii[u.role] ?? 1.825
 // Share the apron occupancy grid with aircraft. Progress along the
 // assigned taxiway is suspended while a predecessor clears the junction.
 export function taxiClear(u, p, step) {
@@ -225,7 +229,13 @@ export function taxiClear(u, p, step) {
     }
   for (const v of c.grid.neighbors(u)) {
     if (v.y > 1 || v.carrier === u.id) continue
-    const limit = v.kind === 'ground' ? 3.15 : Math.abs(u.z - v.z) > 3.1 ? 3.1 : 3.65
+    const limit = v.kind === 'ground' ? Math.max(3.15, taxiRadius(u) + 1.15) : taxiRadius(u) + taxiRadius(v)
+    // A departure already leaving its stand owns the merge. Stop the
+    // westbound follower before its nose can box in the turning aircraft.
+    if (v.mode === 'taxi' && u.x > v.x && x < u.x && x - v.x < limit + 0.5) {
+      const lane = layout[v.base].strips[layout[v.base].stands[v.slot].s].lane
+      if (Math.abs(u.z - lane) < 1 && v.z < lane - 0.05) return false
+    }
     const gap = (x - v.x) ** 2 + (z - v.z) ** 2
     if (gap < limit * limit && gap < (u.x - v.x) ** 2 + (u.z - v.z) ** 2 - 1e-7) return false
   }

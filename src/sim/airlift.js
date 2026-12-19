@@ -407,7 +407,20 @@ export class Airlift {
       }
       const k = layout[i].strips.findIndex((strip, idx) => {
         if (!usable(i, idx) || !runwayAvailable(this, i, idx, arriving)) return false
-        if (arriving) return true
+        if (arriving) {
+          // An eastbound transport must not turn into a westbound
+          // arrival still clearing the same junction.
+          return !this.traffic.some(
+            (v) =>
+              v !== u &&
+              !v.dead &&
+              !v.heli &&
+              v.base === i &&
+              (v.mode === 'approach' || v.mode === 'taxiIn') &&
+              layout[i].strips[v.strip]?.lane === strip.lane &&
+              (v.mode === 'approach' || v.x > strip.x + strip.w - 10),
+          )
+        }
         return !s.units.some(
           (v) =>
             v !== u &&
@@ -423,7 +436,7 @@ export class Airlift {
         return false
       }
       delete b.airliftSlot
-      if (!arriving) m.mergeLane = layout[i].strips[k].lane
+      m.mergeLane = layout[i].strips[k].lane
       u.liftStripBase = i
       bookRunway(this, u, i, k, arriving)
       return true
@@ -526,19 +539,25 @@ export class Airlift {
       m.at = target
       m.started = true
       const strip = layout[target].strips[u.strip]
-      u.path = u.heli
-        ? []
-        : taxiPath(u, [
-            [strip.x + strip.w - 2, strip.z, 0, 3],
-            [strip.x + strip.w - 2, strip.lane, 0, 4],
-            ...apronLinks(target, strip),
-            wp(pad),
-          ])
+      if (u.heli) u.path = []
+      else {
+        // At an outpost the cargo ramp is directly south of the exit.
+        // Going north to the parallel taxiway first causes a U-turn
+        // across the runway in front of the next aircraft.
+        const x = !target && u.strip < 2 ? 64 : strip.x + strip.w - 2
+        const links = apronLinks(target, strip)
+        u.path = taxiPath(u, [
+          [x, strip.z, 0, 3],
+          ...(target ? links.slice(1) : [[x, strip.lane, 0, 4], ...links]),
+          wp(pad),
+        ])
+      }
       u.mode = 'loadTaxi'
     } else if (u.mode === 'loadTaxi') {
       if (u.path.length < 3) release(this, u)
       if (!along(u, dt)) return
       release(this, u)
+      delete m.mergeLane
       u.v = 0
       if (m.leg === 0 || (m.at === m.from && m.leg === 1)) {
         m.leg = 1
