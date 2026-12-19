@@ -1,5 +1,6 @@
 import { fields, layout, point, dist, nodes, roads, sections, roadFactor } from './map.js'
 import { clearLandingZone, landingSite, roadPoint } from './road-landing.js'
+import { maxTaxiRadius, taxiRadius } from './streets.js'
 import {
   runwayAvailable,
   bookRunway,
@@ -440,6 +441,21 @@ export class Airlift {
       u.liftStripBase = i
       bookRunway(this, u, i, k, arriving)
       return true
+    }
+    // North apron traffic continues south on the east connector for up to
+    // another minute. Keep the ramp, but release the lane once both aircraft
+    // can pass the runway exit, even if the carrier stops farther downstream.
+    if (
+      m.at === 0 &&
+      m.started &&
+      m.mergeLane != null &&
+      (u.mode === 'loadTaxi' || u.mode === 'liftTaxi')
+    ) {
+      const strip = layout[0].strips.find((r) => r.lane === m.mergeLane)
+      if (strip && strip.z < 0 && u.z > strip.z + taxiRadius(u) + maxTaxiRadius + 1) {
+        if (u.mode === 'loadTaxi' && u.strip >= 0) release(this, u)
+        delete m.mergeLane
+      }
     }
     if (u.mode === 'liftTaxi') {
       if (!along(u, dt)) return

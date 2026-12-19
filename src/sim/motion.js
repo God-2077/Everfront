@@ -43,7 +43,7 @@ export const airStates = new Set([
 export const airborne = (u) =>
   u.kind === 'air' && (airStates.has(u.mode) || (u.mode === 'liftRoll' && u.y > 0))
 import { outOfService } from './stores.js'
-import { drive, taxiClear, taxiRadius } from './streets.js'
+import { drive, maxTaxiRadius, taxiClear, taxiRadius } from './streets.js'
 export const canLaunch = (u) =>
   !outOfService(u) && !u.manual && u.kind === 'air' && u.mode === 'parked' && !u.order && !u.lift
 export const canLand = (u) =>
@@ -325,7 +325,10 @@ function chooseTurnoff(world, u, pad) {
           !v.gone &&
           v.kind === 'air' &&
           !v.heli &&
-          v.x > x - 8 &&
+          // A preceding aircraft can still be rolling east, short of this
+          // junction, when we touch down. Its return leg runs west across it.
+          (v.x > x - 8 ||
+            (landingRoll(v) && v.strip === u.strip && v.x > u.x && (v.exitX ?? r.x + r.w) >= x)) &&
           v.x < r.x + r.w + 10 &&
           v.y < 1 &&
           Math.abs(v.z - r.lane) < 12 &&
@@ -340,6 +343,42 @@ function chooseTurnoff(world, u, pad) {
     ]
     return
   }
+}
+
+function turnoffX(u, r) {
+  return u.exitX ?? (!u.base && u.strip < 2 ? 64 : r.x + r.w - 2)
+}
+
+// Recheck the westbound stream at every link, including full-length exits.
+// Another arrival or a returning carrier can enter from the east after touchdown.
+function yieldAtTurnoff(world, u, dt) {
+  const r = layout[u.base].strips[u.strip]
+  if (!r || u.z <= r.lane + 0.4 || u.z > r.lane + 7) return false
+  const x = turnoffX(u, r)
+  if (Math.abs(u.x - x) > 1.5) return false
+  // Returning transports (liftPark) also use this lane but no longer
+  // occupy a runway slot, so the tower's traffic list alone is incomplete.
+  const traffic = world.s.units.some((v) => {
+    if (v === u || v.dead || v.gone || v.kind !== 'air' || v.heli || v.y > 1) return false
+    const gap = taxiRadius(u) + taxiRadius(v)
+    return (
+      v.x > x - gap - 0.5 &&
+      v.x < x + 22 &&
+      v.z <= r.lane + 0.4 &&
+      v.z > r.lane - gap &&
+      (v.mode === 'taxiIn' || v.mode === 'taxi' || v.mode === 'liftRoll' || v.mode === 'liftPark')
+    )
+  })
+  if (!traffic) return false
+  u.v = 0
+  // A short pushback along the paved link restores clearance without
+  // reversing the aircraft's heading or bypassing the occupancy checks.
+  const clearZ = r.lane + taxiRadius(u) + maxTaxiRadius + 0.5
+  if (u.z < clearZ) {
+    const step = Math.min(clearZ - u.z, dt * 1.5)
+    if (taxiClear(u, point(u.x, clearZ), step)) u.z += step
+  }
+  return true
 }
 
 // Reuse the threshold only on the runway, never during a carrier's long
@@ -457,9 +496,14 @@ export function moveAir(world, u, dt) {
     u.mode = 'taxi'
     u.path = taxiPath(u, [
       [u.x, strip.lane, 0, 2.8],
-      [strip.x - strip.w + 3, strip.lane, 0, 5.5],
+      [Math.min(pad.x, strip.x - strip.w + 3), strip.lane, 0, 5.5],
     ])
   } else if (mode === 'taxi') {
+    // The westmost central stand joins beyond the usual hold line. Do not
+    // turn east into the queue to reach it, including on older taxi paths.
+    const strip = layout[u.base].strips[pad.s]
+    if (u.x < strip.x - strip.w + 3 && Math.abs(u.z - strip.lane) < 0.1 && u.path[0]?.[0] > u.x)
+      u.path = []
     // Keep the queue spaced on the taxiway.
     if (
       world.traffic.some(
@@ -567,7 +611,7 @@ export function moveAir(world, u, dt) {
     }
     const strip = layout[u.base].strips[u.strip]
     u.mode = 'taxiIn'
-    const x = u.exitX ?? (!u.base && u.strip < 2 ? 64 : strip.x + strip.w - 2)
+    const x = turnoffX(u, strip)
     const lane = layout[u.base].strips[pad.s].lane
     const transfer = lane === strip.lane ? [] : connector(strip.lane, lane)
     u.path = taxiPath(u, [
@@ -579,6 +623,7 @@ export function moveAir(world, u, dt) {
     ])
   } else if (mode === 'taxiIn') {
     if (u.exitX != null && u.x < u.exitX - 4) delete u.exitX
+    if (yieldAtTurnoff(world, u, dt)) return
     if (!along(u, dt)) {
       if (u.path.length <= 2) release(world, u)
       return

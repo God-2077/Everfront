@@ -212,6 +212,7 @@ function detour(u, p, c, blocks) {
 // Half of the larger of length and span at the rendered scale, with
 // clearance for the tail and wing tips as the aircraft turns.
 const taxiRadii = { e3: 2.85, kc46: 3.05, c130: 2.45, c17: 3.2 }
+export const maxTaxiRadius = Math.max(...Object.values(taxiRadii))
 export const taxiRadius = (u) => taxiRadii[u.role] ?? 1.825
 // Use the same clearance from either side of a vehicle/aircraft encounter.
 const vehicleGap = (v) => (v.kind === 'air' ? Math.max(sep, taxiRadius(v) + 1.15) : sep)

@@ -1,8 +1,40 @@
 import { test, expect } from '@playwright/test'
 import { Region, fields } from '../src/sim/region.js'
 import { taxiRadius } from '../src/sim/streets.js'
+import { holdingPoint } from '../src/sim/motion.js'
 
 const make = () => new Region({ pressure: 0, autoSupply: false, autoFlight: false })
+test('Songling north arrivals resume while the carrier is still taxiing to cargo', async ({ page }, info) => {
+  const w = new Region({ pressure: 0, autoSupply: false, autoFlight: false }, null, 123)
+  const aircraft = w.s.units.filter((u) => !u.base && u.kind === 'air')
+  const carrier = aircraft.find((u) => u.slot === 75)
+  w.sendBatch(1, 'ground', 1, 0, false, 'plane', carrier)
+  const team = aircraft.filter((u) => u.slot >= 80 && u.slot <= 85)
+  expect(team).toHaveLength(6)
+  team.forEach((u, i) =>
+    Object.assign(u, holdingPoint(u), { mode: 'home', back: true, fuel: 25, y: 14 + i * 2, v: 14 }),
+  )
+  for (let i = 0; i < 400; i++) w.step(0.1)
+  expect(team.every((u) => u.mode === 'home')).toBe(true)
+  for (let i = 0; i < 200; i++) w.step(0.1)
+  expect(carrier.mode).toBe('loadTaxi')
+  expect(w.s.bases[0].apron).toBe(carrier.id)
+  const cleared = team.find((u) => u.mode === 'approach' && u.strip === 5)
+  expect(cleared).toBeTruthy()
+  await page.goto('/?gl=webgl2&warm=0&test=manual')
+  await page.waitForSelector('.actions')
+  await view(page, info, w.s, cleared.id, 'north-arrivals')
+  await page.getByRole('button', { name: '观察指南' }).click()
+  const link = page.locator('.guide a')
+  await expect(link).toHaveAttribute('href', 'https://github.com/God-2077/everfront')
+  await expect(link).toHaveAttribute('target', '_blank')
+  await link.scrollIntoViewIfNeeded()
+  await expect(link).toBeInViewport()
+  for (let i = 0; i < 1500; i++) w.step(0.1)
+  expect(team.every((u) => u.mode === 'parked' && !u.dead)).toBe(true)
+  expect(w.s.collisions || 0).toBe(0)
+})
+
 test('heavy queue behind a stopped flak vehicle separates and restarts', async ({ page }, info) => {
   const world = make()
   const planes = world.s.units.filter((u) => !u.base && u.kind === 'air' && u.slot >= 7 && u.slot <= 10)

@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { start } from 'virtual:airfield'
-import { App, Brand } from './App'
+import { App, Brand, RepositoryLink } from './App'
 import '@fontsource/chakra-petch/latin-700-italic.css'
 import '@fontsource/chakra-petch/latin-600.css'
 import './style.css'
@@ -16,6 +16,7 @@ function Loading({ error = false }) {
           <button className="primary" onClick={() => location.assign('?gl=webgl2&warm=0')}>
             使用 WebGL 2 重试
           </button>
+          <RepositoryLink />
         </>
       ) : (
         <>

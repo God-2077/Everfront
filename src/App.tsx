@@ -25,6 +25,7 @@ import {
   EyeOff,
   Focus,
   Fullscreen,
+  Github,
   Hand,
   LocateFixed,
   Maximize,
@@ -89,6 +90,20 @@ const weatherNames: Record<string, string> = {
 }
 const seasons: Record<string, string> = { spring: '春季', summer: '夏季', autumn: '秋季', winter: '冬季' }
 
+export function RepositoryLink() {
+  return (
+    <a
+      className="repo-link"
+      href="https://github.com/God-2077/everfront"
+      target="_blank"
+      rel="noopener noreferrer"
+    >
+      <Github size={16} aria-hidden="true" />
+      Everfront · GitHub
+      <ArrowUpRight size={14} aria-hidden="true" />
+    </a>
+  )
+}
 export function Brand() {
   return (
     <div className="brand">
@@ -704,6 +719,7 @@ function Options({ w }: { w: World }) {
           重置沙盘
         </button>
       )}
+      <RepositoryLink />
     </>
   )
 }
@@ -1218,6 +1234,7 @@ function Guide() {
       <p>
         <PackagePlus />按 1 至 4 快速干预。增援倒计时使用模拟秒，时钟以每模拟秒 8 秒的速度推进昼夜。
       </p>
+      <RepositoryLink />
     </div>
   )
 }
