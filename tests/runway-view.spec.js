@@ -114,3 +114,50 @@ test('Songling transport and tanker clear the shared exit before returning to th
   expect(closest).toBeGreaterThanOrEqual(taxiRadius(carrier) + taxiRadius(t))
   expect([carrier.mode, t.mode]).toEqual(['parked', 'parked'])
 })
+
+test('apron truck passes a departing E-3 and the aircraft can return to its narrow stand', async ({
+  page,
+}, info) => {
+  await page.goto('/?gl=webgl2&warm=0&test=manual')
+  await page.waitForSelector('.actions')
+  for (let i = 0; i < 5; i++) {
+    const w = make()
+    const compact = w.s.units.find((v) => v.kind === 'air' && !v.base && v.slot === 3)
+    const u = w.s.units.find((v) => !v.base && v.role === 'e3')
+    const d = w.s.units.find((v) => !v.base && v.role === 'truck')
+    const { x, z, slot } = compact
+    Object.assign(compact, { x: u.x, z: u.z, slot: u.slot })
+    const dest = [d.x, d.z, 0, 3]
+    // Simulate an older save with the truck already close to the wing.
+    Object.assign(d, {
+      mode: 'round',
+      x: x + 2.1,
+      z: z + (i === 0 ? 3.1 : 3.8),
+      path: [[x + i * 4 - 9, -28, 0, 3], dest],
+    })
+    Object.assign(u, { x, z, slot, mode: 'queued', at: 0, back: true })
+    let min = Infinity
+    for (let j = 0; j < 2800; j++) {
+      w.step(0.05)
+      min = Math.min(min, Math.hypot(u.x - d.x, u.z - d.z))
+      if (i === 2 && j === 60) await view(page, info, w.s, u.id, 'clearing')
+    }
+    expect(min).toBeGreaterThanOrEqual(i === 0 ? Math.hypot(2.1, 3.1) : 4)
+    expect(u.flown).toBe(1)
+    expect(u.mode).toBe('parked')
+    expect([u.x, u.z]).toEqual([x, z])
+    expect(Math.hypot(d.x - dest[0], d.z - dest[1])).toBeLessThan(0.1)
+    if (i === 2) await view(page, info, w.s, u.id, 'returned')
+  }
+})
+
+test('replacement E-3 prefers a wide stand over the first available compact stand', () => {
+  const w = make()
+  const fighter = w.s.units.find((u) => !u.base && u.kind === 'air' && u.slot === 3)
+  const radar = w.s.units.find((u) => u.role === 'e3')
+  w.loss(radar)
+  w.loss(fighter)
+  w.sendBatch(0, 'air', 1, -1)
+  const incoming = w.s.units.find((v) => v.external && v.role === 'e3')
+  expect(incoming.slot).toBe(radar.slot)
+})

@@ -2,6 +2,7 @@ import { unpair, rendezvousFuel, stowBoom } from './docking.js'
 import { fields, layout, dist, point, nodes, clamp } from './map.js'
 import { provision, empty, lowAmmo, needFuel, depotKind, weaponBlocked } from './stores.js'
 import { move, slotPos, along, taxiPath, canLaunch } from './motion.js'
+import { taxiRadius } from './streets.js'
 import { withdrawal } from './campaign.js'
 const roles = ['fueler', 'ammo', 'maint']
 const names = { fueler: '加油', ammo: '装载弹药', maint: '机务检修', shop: '车辆检修', hangar: '入库检修' }
@@ -234,6 +235,20 @@ export function restoreStaff(w, i, b) {
     }
   }
 }
+// A hangar row has a single rear taxi lane. Reserve only the part swept
+// between the stand and the door, including clearance for both turns.
+const aisleZ = (u) => home(u).z - 6.5
+function hangarLane(u, bay) {
+  const pad = home(u)
+  const margin = taxiRadius(u) + 0.2
+  return {
+    row: pad.s,
+    left: Math.min(pad.x, bay.x) - margin,
+    right: Math.max(pad.x, bay.x) + margin,
+  }
+}
+const overlaps = (a, b) => a.row === b.row && a.left < b.right && b.left < a.right
+
 function planStation(w, i, b) {
   const s = w.s,
     sites = facilities(s, i),
@@ -251,10 +266,30 @@ function planStation(w, i, b) {
     (u) =>
       u.staff && (u.mode === 'idle' || u.mode === 'returnStaff') && !u.service && !u.waitFor && !u.manual,
   )
-  // Once clear of the doorway, the returning vehicle no longer owns the bay.
+  // Rebuild reservations from live jobs so destruction and reload cannot
+  // leave stale locks. Finished repairs get first use of the return lane.
+  const lanes = []
+  const exits = []
+  for (const u of units) {
+    const j = u.service
+    if (j?.type !== 'hangar') continue
+    const bay = getSite(w, j.bay)
+    if (!bay) continue
+    const lane = hangarLane(u, bay)
+    if (j.stage === 'work') {
+      if (u.hp >= 100) exits.push({ j, lane })
+      // A wide airframe can protrude into the rear aisle even inside.
+      else if (taxiRadius(u) + 3.2 > aisleZ(u) - bay.z) lanes.push(lane)
+    } else lanes.push(lane)
+  }
+  for (const { j, lane } of exits) {
+    if (lanes.some((other) => overlaps(lane, other))) continue
+    j.stage = 'exit'
+    lanes.push(lane)
+  }
   const used = new Set(
     units
-      .filter((u) => u.service && u.service.stage !== 'home')
+      .filter((u) => u.service && (u.service.type === 'hangar' || u.service.stage !== 'home'))
       .map((u) => u.service.bay)
       .filter(Boolean),
   )
@@ -274,8 +309,14 @@ function planStation(w, i, b) {
             !used.has(v.id) &&
             (type !== 'hangar' || Math.abs(home(u).z - v.z) < 20),
         )
-        .sort((a, b) => dist(u, a) - dist(u, b))[0]
+        .sort((a, b) => dist(u, a) - dist(u, b))
+        .find((v) => {
+          if (type !== 'hangar') return true
+          const lane = hangarLane(u, v)
+          return !lanes.some((other) => overlaps(lane, other))
+        })
       if (!bay) continue
+      if (type === 'hangar') lanes.push(hangarLane(u, bay))
       used.add(bay.id)
       u.task = '前往' + bay.name
       u.service = { bay: bay.id, type, stage: 'approach', start: u.hp, text: u.task }
@@ -434,7 +475,7 @@ function bayWork(w, u, j, dt) {
     return
   }
   const air = u.kind === 'air',
-    entry = point(p.x, air ? home(u).z - 6 : p.z + 7)
+    entry = point(p.x, air ? aisleZ(u) : p.z + 7)
   const traverse = (dest, speed) => {
     if (!air) return move(u, dest, speed, dt)
     if (!j.route)
@@ -452,9 +493,29 @@ function bayWork(w, u, j, dt) {
     return done
   }
   if (j.stage === 'approach') {
-    if (traverse(entry, air ? 4.5 : 5)) {
+    const x = u.x,
+      z = u.z
+    if ((!air || p.hp > 0) && traverse(entry, air ? 4.5 : 5)) {
       j.stage = 'enter'
       j.text = air ? '进入机库' : '驶入维修厂'
+    } else if (air) {
+      // A restored save can already have opposing aircraft on this lane.
+      // Withdraw the inbound flight along its own aisle, preserving its
+      // original queue age. Never interrupt a repair or force past a peer.
+      j.stopped = x === u.x && z === u.z ? (j.stopped ?? 0) + dt : 0
+      if (j.stopped > 4 || p.hp <= 0) {
+        j.stage = 'yield'
+        j.text = '退回机位等待通道'
+        const pad = home(u)
+        const via =
+          Math.abs(u.x - pad.x) < 0.1
+            ? []
+            : [
+                [u.x, entry.z, 0, 3],
+                [pad.x, entry.z, 0, 3],
+              ]
+        u.path = j.route = taxiPath(u, [...via, [pad.x, pad.z, 0, 3]])
+      }
     }
   } else if (j.stage === 'enter') {
     if ((p.door || 0) > 0.94 && move(u, p, 2.4, dt)) j.stage = 'work'
@@ -475,14 +536,18 @@ function bayWork(w, u, j, dt) {
     j.text = names[j.type]
     j.pct = (u.hp - j.start) / Math.max(1, 100 - j.start)
     j.eta = (100 - u.hp) / speed
-    if (u.hp >= 100) j.stage = 'exit'
+    if (u.hp >= 100) {
+      if (air) j.text = '等待出库通道'
+      else j.stage = 'exit'
+    }
   } else if (j.stage === 'exit') {
     j.text = '驶出厂房'
     if ((p.door || 0) > 0.94 && move(u, entry, 2.6, dt)) j.stage = 'home'
   } else {
-    j.text = air ? '返回停机位' : '返回停车位'
+    if (j.stage !== 'yield') j.text = air ? '返回停机位' : '返回停车位'
     if (traverse(home(u), 5)) {
       back(u)
+      if (j.stage === 'yield') u.waitFor = 'hangar'
       u.h = air ? -Math.PI / 2 : 0
       u.v = 0
     }

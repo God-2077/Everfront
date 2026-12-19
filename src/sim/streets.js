@@ -142,7 +142,7 @@ export class Traffic {
     return a
   }
   admit(u) {
-    for (const v of this.neighbors(u)) if (dist(u, v) < sep + 0.45) return false
+    for (const v of this.neighbors(u)) if (dist(u, v) < vehicleGap(v) + 0.45) return false
     this.register(u)
     return true
   }
@@ -161,7 +161,8 @@ function detour(u, p, c, blocks) {
         v !== u &&
         Math.abs(v.x - u.x) < 40 &&
         Math.abs(v.z - u.z) < 40 &&
-        (v.mode === 'parked' ||
+        (v.kind === 'air' ||
+          v.mode === 'parked' ||
           v.mode === 'queued' ||
           (v.mode === 'road' && v.v < 0.2) ||
           v.mode === 'idle' ||
@@ -175,7 +176,7 @@ function detour(u, p, c, blocks) {
   open.push(start)
   seen.add(0)
   const clear = (x, z) =>
-    !blocked(blocks, u, x, z) && !parked.some((v) => (v.x - x) ** 2 + (v.z - z) ** 2 < sep * sep)
+    !blocked(blocks, u, x, z) && !parked.some((v) => (v.x - x) ** 2 + (v.z - z) ** 2 < vehicleGap(v) ** 2)
   for (let n = 0; n < 600 && open.length; n++) {
     let k = 0
     for (let i = 1; i < open.length; i++) if (open[i].score < open[k].score) k = i
@@ -212,6 +213,22 @@ function detour(u, p, c, blocks) {
 // clearance for the tail and wing tips as the aircraft turns.
 const taxiRadii = { e3: 2.85, kc46: 3.05, c130: 2.45, c17: 3.2 }
 export const taxiRadius = (u) => taxiRadii[u.role] ?? 1.825
+// Use the same clearance from either side of a vehicle/aircraft encounter.
+const vehicleGap = (v) => (v.kind === 'air' ? Math.max(sep, taxiRadius(v) + 1.15) : sep)
+// On the final straight into a stand the fuselages are parallel. Use
+// scaled half-spans across the row, retaining full clearance in turns.
+const halfSpans = { e3: 2.55, kc46: 2.8, c130: 2.35, c17: 3 }
+function aircraftGap(u, v) {
+  const width = (halfSpans[u.role] ?? 1.5) + (halfSpans[v.role] ?? 1.5)
+  if (
+    (v.mode === 'parked' || v.mode === 'queued') &&
+    Math.abs(Math.cos(u.h)) < 0.04 &&
+    Math.abs(Math.cos(v.h)) < 0.04 &&
+    Math.abs(u.x - v.x) >= width
+  )
+    return width
+  return taxiRadius(u) + taxiRadius(v)
+}
 // Share the apron occupancy grid with aircraft. Progress along the
 // assigned taxiway is suspended while a predecessor clears the junction.
 export function taxiClear(u, p, step) {
@@ -229,7 +246,7 @@ export function taxiClear(u, p, step) {
     }
   for (const v of c.grid.neighbors(u)) {
     if (v.y > 1 || v.carrier === u.id) continue
-    const limit = v.kind === 'ground' ? Math.max(3.15, taxiRadius(u) + 1.15) : taxiRadius(u) + taxiRadius(v)
+    const limit = v.kind === 'ground' ? vehicleGap(u) : aircraftGap(u, v)
     // A departure already leaving its stand owns the merge. Stop the
     // westbound follower before its nose can box in the turning aircraft.
     if (v.mode === 'taxi' && u.x > v.x && x < u.x && x - v.x < limit + 0.5) {
@@ -326,7 +343,7 @@ export function drive(u, p, speed, dt) {
     let hit = false
     for (const v of near) {
       const gap = (x - v.x) ** 2 + (z - v.z) ** 2
-      if (gap < sep * sep && gap <= (u.x - v.x) ** 2 + (u.z - v.z) ** 2) {
+      if (gap < vehicleGap(v) ** 2 && gap <= (u.x - v.x) ** 2 + (u.z - v.z) ** 2) {
         hit = true
         break
       }

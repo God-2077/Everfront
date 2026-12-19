@@ -3,10 +3,33 @@ import { dropService } from './support.js'
 import { outOfService } from './stores.js'
 import { releaseMember } from './formations.js'
 import { Airlift, carrierType } from './airlift.js'
-import { groundPace, fields, layout, labels, roads, sections, nodes, route, dist, defensePostRole } from './map.js'
+import {
+  groundPace,
+  fields,
+  layout,
+  labels,
+  roads,
+  sections,
+  nodes,
+  route,
+  dist,
+  defensePostRole,
+} from './map.js'
 import { canLaunch, setRoad, release, slotPos } from './motion.js'
+import { taxiRadius } from './streets.js'
 export const defenseVehicle = (u) => u.role === 'shield' || u.role === 'flak'
 const origin = (kind) => (kind === 'ground' ? 'pads' : 'stands')
+// A newly assigned heavy should be able to turn even with both adjacent
+// stands occupied. Keep narrow stands available to incoming fighters.
+function arrivalSlot(base, slots, aircraft) {
+  const radius = taxiRadius(aircraft)
+  if (radius < 2) return slots[0]
+  const stands = layout[base].stands
+  return (
+    slots.find((k) => stands.every((p, j) => j === k || p.heli || dist(p, stands[k]) >= radius + 3.2)) ??
+    slots[0]
+  )
+}
 export const readyUnit = (u, base, kind) =>
   !u.staff &&
   !u.manual &&
@@ -260,14 +283,16 @@ export class Logistics extends Airlift {
         air &&
         external &&
         ((ticket?.heli && this.vacant(base, kind, true).length) || !this.vacant(base, kind).length)
-      const slot = this.vacant(base, kind, !!heli)[0]
+      const slots = this.vacant(base, kind, !!heli)
       if (external) {
         let role
         if (air) {
           role = heli ? 'uh60' : ticket && !ticket.heli ? ticket.role : ['f16', 'a10', 'f35'][i % 3]
-          if (auto && !heli && ticket?.role !== 'e3' && s.bases[base].threat)
-            role = ['f35', 'f15'][i % 2]
-        } else if (rescue || (i === 0 && (!ground.some((g) => g.role === 'engineer') || s.health[base + 8] === 0))) {
+          if (auto && !heli && ticket?.role !== 'e3' && s.bases[base].threat) role = ['f35', 'f15'][i % 2]
+        } else if (
+          rescue ||
+          (i === 0 && (!ground.some((g) => g.role === 'engineer') || s.health[base + 8] === 0))
+        ) {
           role = 'engineer'
         } else {
           const defense = guns < missiles ? 'flak' : 'shield'
@@ -278,6 +303,7 @@ export class Logistics extends Airlift {
           if (role === 'flak') guns++
           if (role === 'shield') missiles++
         }
+        const slot = air ? arrivalSlot(base, slots, { role }) : slots[0]
         const u = this.make(base, kind, slot, role)
         const start = nodes[entry]
         Object.assign(u, {
@@ -297,6 +323,7 @@ export class Logistics extends Airlift {
         }
       } else {
         const u = stock[i]
+        const slot = air ? arrivalSlot(base, slots, u) : slots[0]
         Object.assign(u, { dest: base, nextSlot: slot, order: id, rank: i, at: s.t + i * 1.25, back: false })
         u.mode = air ? 'queued' : lift ? 'boarding' : 'assemble'
         if (lift) u.carrier = plane.id
