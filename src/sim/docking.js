@@ -37,6 +37,7 @@ export function unpair(w, u) {
         'joinBy',
         'straight',
         'steady',
+        'retracting',
       ])
         delete v[key]
     }
@@ -95,12 +96,29 @@ export function rendezvousFuel(w, u, dt) {
   r.y += clamp(dy * Math.min(1, dt * 3), -2 * dt, 2 * dt)
   return true
 }
+export function stowBoom(w, t, dt) {
+  if (!t.retracting) return false
+  if (t.mode !== 'flight' || t.back || t.manual || w.s.recall) {
+    delete t.retracting
+    return false
+  }
+  t.task = '空中加油 · 收管'
+  fly(t, circle(t, t.h, 80), 18, 16, dt)
+  t.movedAt = w.s.t
+  return true
+}
 export function couple(w, dt) {
   for (const t of w.s.units) {
     if (t.role !== 'kc46') continue
     const u = w.byId.get(t.receiver)
     const near = u && t.straight && t.mode === 'flight' && u.mode === 'flight' && dist(t, u) < 15
-    t.boom = clamp((t.boom || 0) + (near ? dt : -dt) * 0.38, 0, 1)
+    const target = !t.retracting && near ? 1 : 0
+    t.boom = clamp((t.boom || 0) + (target ? dt : -dt) * 0.38, 0, 1)
+    if (t.retracting && t.boom === 0) {
+      t.back = true
+      delete t.retracting
+      continue
+    }
     if (!u) continue
     const p = contactPoint(t, u)
     const aligned =
@@ -128,8 +146,8 @@ export function couple(w, dt) {
       eta: Math.ceil(Math.min(t.stock, u.tank - u.fuel) / 6),
     }
     if (t.stock < 0.01 || u.fuel >= u.tank - 0.01) {
-      t.back = true
       unpair(w, u)
+      t.retracting = true
     }
   }
 }

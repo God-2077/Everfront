@@ -114,6 +114,38 @@ test('tanker services a moving receiver and spent reserves can be refilled at it
   expect(u.fuel).toBeGreaterThan(65)
   expect(u.refuel).toBeUndefined()
 })
+test('tanker boom deploys after rendezvous and retracts before returning', () => {
+  const w = build(),
+    u = w.s.units[0],
+    tank = w.s.units.find((v) => v.role === 'kc46')
+  w.s.settings.autoFlight = true
+  Object.assign(u, { fuel: 39, x: 460, z: -120, h: 1.5 })
+  run(w, 1)
+  expect(u.refuel).toBe(tank.id)
+  expect(tank.boom || 0).toBe(0)
+  let deploying = false
+  for (let j = 0; j < 2000 && !u.docked; j++) {
+    w.step(0.05)
+    if (tank.boom > 0 && tank.boom < 1) deploying = true
+  }
+  expect(deploying).toBe(true)
+  expect(tank.boom).toBe(1)
+  expect(u.docked).toBe(true)
+  let retracting = false,
+    earlyReturn = false
+  for (let j = 0; j < 2400 && (u.refuel || tank.boom > 0); j++) {
+    w.step(0.05)
+    if (!u.refuel && tank.boom > 0) {
+      retracting = true
+      if (tank.back) earlyReturn = true
+    }
+  }
+  expect(retracting).toBe(true)
+  expect(earlyReturn).toBe(false)
+  expect(tank.boom).toBe(0)
+  expect(tank.back).toBe(true)
+  expect(u.refuel).toBeUndefined()
+})
 test('player commands move either side in batches and release to AI', () => {
   const w = build()
   const group = w.assigned(0, 'ground').slice(0, 4)

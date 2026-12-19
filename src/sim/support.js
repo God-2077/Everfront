@@ -1,4 +1,4 @@
-import { unpair, rendezvousFuel } from './docking.js'
+import { unpair, rendezvousFuel, stowBoom } from './docking.js'
 import { fields, layout, dist, point, nodes, clamp } from './map.js'
 import { provision, empty, lowAmmo, needFuel, depotKind, weaponBlocked } from './stores.js'
 import { move, slotPos, along, taxiPath, canLaunch } from './motion.js'
@@ -164,6 +164,8 @@ function assess(w, u) {
           !v.service &&
           !v.manual &&
           !v.back &&
+          !v.retracting &&
+          !(v.boom > 0) &&
           v.stock > 30 &&
           v.fuel > 0.48 * v.tank &&
           (v.mode === 'flight' || (canLaunch(v) && w.operable(v.base) && !w.s.bases[v.base].occupied)),
@@ -519,6 +521,7 @@ export function serviceMove(w, u, dt) {
     return true
   }
   if (u.waitFor) return true
+  if (u.retracting) return stowBoom(w, u, dt)
   if (u.mode !== 'flight' || (!u.refuel && !u.receiver)) return false
   return rendezvousFuel(w, u, dt)
 }

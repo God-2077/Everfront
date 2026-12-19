@@ -295,6 +295,9 @@ function buildKC46(color) {
   for (const s of [-1, 1]) tube(g, -0.85, -0.45, 0.04, 0.04, 0xd0d4d8, fy - 0.1, s * 1.75, 6);   // wing refuelling pods
   const B = KC46_BOOM, boom = new THREE.Group(); boom.position.set(B.x, B.y, 0); g.add(boom); boom.name = "boom";
   const bm = tube(boom, -B.len, 0, 0.022, 0.03, 0x8a9096, 0, 0, 6); bm.castShadow = false;
+  const liner = tube(boom, -B.len * 0.96, -B.len * 0.08, 0.011, 0.015, 0x343a3f, -0.018, 0, 6); liner.castShadow = false;
+  const nozzle = tube(boom, -B.len, -B.len + 0.1, 0.018, 0.03, 0x2c3035, 0, 0, 8); nozzle.castShadow = false;
+  const collar = tube(boom, -B.len * 0.72, -B.len * 0.65, 0.036, 0.036, 0x6c7379, 0, 0, 8); collar.castShadow = false;
   for (const s of [-1, 1]) box(boom, 0.18, 0.012, 0.16, 0x8a9096, -B.len * 0.7, 0, s * 0.09).rotation.x = s * 0.5;   // ruddevators
   const gr = gear(g, [[1.65, 0, 't'], [-0.1, 0.42, 'b4'], [-0.1, -0.42, 'b4']], 0.18);
   mergeStatic(g, [gr, boom]);
