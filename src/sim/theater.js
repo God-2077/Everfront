@@ -92,7 +92,9 @@ export function choreograph(world, r, group, allies) {
   if (!r.origin || r.leave || !r.air) return
   const anchor = fields[r.target]
   const eye = group.find((u) => u.role === 'e3' && u.mode === 'flight')
-  const front = group.find((u) => u.kind === 'air' && u.role !== 'e3' && u.mode === 'flight')
+  const column = r.escort && world.byId.get(r.column)
+  const escorting = (u) => column && !column.dead && u.role !== 'bomber' && u.rank % 3 === 0 && !u.skirmished
+  const front = group.find((u) => u.kind === 'air' && u.role !== 'e3' && u.mode === 'flight' && !u.leaving && !escorting(u))
   if (!front) {
     if (eye && !r.ground && r.initial > 1 && group.some((u) => u.role !== 'e3')) r.until = world.s.t
     if (eye) eye.branch = point(r.origin.x * 0.75 + anchor.x * 0.25, r.origin.z * 0.75 + anchor.z * 0.25)
@@ -105,51 +107,59 @@ export function choreograph(world, r, group, allies) {
     world.log('来袭编队 ' + r.id + ' 分为两队', 'warn')
   }
   const far = !r.arrived && dist(front, anchor) > 1500
-  const spread = r.split && far
   const leaders = new Map()
+  const stride = r.split ? Math.max(2, r.groups || 1) : 1
+  const from = r.fork || r.origin
+  const leg = Math.max(1, dist(from, anchor))
   for (const u of group) {
-    if (u.kind !== 'air' || u.manual || u.leaving) continue
+    if (u.kind !== 'air') continue
+    if (u.manual || u.leaving || (u.role !== 'e3' && escorting(u))) {
+      delete u.guide
+      delete u.branch
+      continue
+    }
     if (u.role === 'e3') {
       const length = Math.max(1, dist(front, anchor))
       const f = clamp(1 - 2350 / Math.max(length, 4300), 0.15, 0.74)
       const from = r.origin
       u.branch = point(from.x + (anchor.x - from.x) * f, from.z + (anchor.z - from.z) * f)
-    } else if (spread && !u.joined && !u.skirmished) {
-      const count = Math.max(2, r.groups || 1),
-        n = u.rank % count
-      const side = 1 - (2 * n) / (count - 1)
-      const from = r.fork || r.origin
-      const offset = side * (eye ? 1150 : 750)
-      const p = point(
-        clamp((from.x + anchor.x) * 0.5 + offset, -X + 350, X - 350),
-        clamp((from.z + anchor.z) * 0.5 - offset, -Z + 350, Z - 350),
-      )
-      if (dist(u, p) < 170 || dist(u, anchor) < dist(p, anchor)) {
-        u.joined = true
-        delete u.branch
-      } else u.branch = p
-      u.group = '甲乙丙丁戊己'[n] + '队'
-    } else delete u.branch
+      delete u.guide
+      continue
+    }
+    delete u.branch
     // The animation has one leader per group on the long travel leg. Keep
     // observers independent and dissolve the formation during encounters.
     if (
       !far ||
       u.mode !== 'flight' ||
-      u.role === 'e3' ||
       u.skirmished ||
       (r.goal && dist(front, r.goal) < 420)
     ) {
       delete u.guide
       continue
     }
-    // Split flights use their own compact rows. Keep global rank for rejoining.
-    const stride = r.split && !u.joined ? Math.max(2, r.groups || 1) : 1
-    const key = stride === 1 ? -1 : u.rank % stride
+    // Passing a waypoint changes the route of a flight, not its roster.
+    const key = u.rank % stride
+    if (r.split) u.group = '甲乙丙丁戊己'[key] + '队'
     const guide = leaders.get(key)
     if (!guide) {
       leaders.set(key, u)
       delete u.guide
-    } else if (u.guide !== guide.id || u.slotStride !== stride) {
+      if (r.split && !u.joined) {
+        const offset = (1 - 2 * key / (stride - 1)) * (eye ? 1150 : 750)
+        const p = point(
+          clamp((from.x + anchor.x) / 2 + (from.z - anchor.z) / leg * offset, -X + 350, X - 350),
+          clamp((from.z + anchor.z) / 2 + (anchor.x - from.x) / leg * offset, -Z + 350, Z - 350),
+        )
+        const passed = (u.x - p.x) * (anchor.x - from.x) + (u.z - p.z) * (anchor.z - from.z) >= 0
+        if (passed || dist(u, p) < 170) u.joined = true
+        else u.branch = p
+      }
+      continue
+    }
+    u.joined = guide.joined
+    if (guide.branch) u.branch = guide.branch
+    if (u.guide !== guide.id || u.slotLeader !== guide.id || u.slotStride !== stride) {
       u.guide = u.slotLeader = guide.id
       u.slotStride = stride
       u.flightSlot = Math.max(0, Math.floor((u.rank - guide.rank) / stride) - 1)

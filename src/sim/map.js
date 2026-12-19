@@ -377,8 +377,9 @@ export function sector(i) {
     for (let j = 0; j < 14; j++) add(-39 + j * 6, -10)
     for (const x of [20, 27]) add(x, 19, 0, true)
     for (const [x, z] of [
-      [-41, -18],
-      [43, -18],
+      // Flank the buildings, clear of the rear taxi aisle at z = -16.5.
+      [-42, -24],
+      [42, -24],
       [-40, 20],
       [39, 20],
     ])

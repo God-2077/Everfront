@@ -453,7 +453,8 @@ export class Director extends Logistics {
     const { s } = this,
       squad = s.units.filter((u) => u.enemy && !u.dead && u.wing === r.id)
     r.strength = squad.length
-    const lead = squad.find((u) => u.mode !== 'waiting')
+    const lead = squad.find((u) => u.mode !== 'waiting' && u.role !== 'e3' && !u.leaving) ||
+      squad.find((u) => u.mode !== 'waiting')
     if (!lead) return
     r.air = squad.filter((u) => u.kind === 'air').length
     r.ground = r.strength - r.air
@@ -470,8 +471,7 @@ export class Director extends Logistics {
       return
     }
     choreograph(this, r, squad, allies)
-    const b = fields[r.target],
-      d = dist(lead, b)
+    const b = fields[r.target]
     const nearest = Math.min(...squad.map((u) => dist(u, b)))
     r.close = nearest < 820
     r.approaching = nearest < 3200
@@ -499,7 +499,9 @@ export class Director extends Logistics {
       }
       return
     }
-    if (d < 128 && !r.arrived) r.arrived = s.t
+    if (!r.arrived && squad.some((u) =>
+      u.mode !== 'waiting' && !u.leaving && u.role !== 'e3' && dist(u, b) < 128
+    )) r.arrived = s.t
     r.phase = !r.arrived ? '接近' : s.t < r.arrived + r.wait ? '外围盘旋' : '协同袭扰'
     if (s.t >= r.review && (!r.mission || r.mission === 'auto')) {
       r.review = s.t + 13
@@ -943,24 +945,28 @@ export class Director extends Logistics {
     }
     let p = field
     u.task = r.phase
-    const k = s.t * 0.23 + u.rank * 0.75
+    const k = s.t * 0.23 + u.rank * 2.399963 + r.id * 0.37
     if (u.role === 'e3' && u.branch) {
       u.task = '外围预警'
       p = circle(u.branch, s.t * 0.035, 440)
     } else if (u.branch) {
       u.task = u.group + ' · 分队飞行'
-      p = point(u.branch.x + u.rank * 9, u.branch.z + u.rank * 4)
+      p = u.branch
     } else if (u.breakUntil > s.t) {
       p = circle(u.breakAt, k, 20 + (u.rank % 3) * 5)
       u.task = duties[(u.rank + Math.floor(s.t / 4)) % duties.length]
     } else if (r.mission && r.mission !== 'auto' && r.mission !== 'base' && r.goal) {
       p = circle(r.goal, k, 14 + (u.rank % 5) * 3)
-    } else if (r.phase === '外围盘旋') p = circle(field, k, 102)
+    } else if (r.phase === '外围盘旋') p = circle(field, k, 90 + (u.rank % 6) * 9)
     else if (r.phase === '协同袭扰') {
-      p = circle(u.goal || field, k, 22 + u.rank * 4)
+      const radius = 24 + (u.rank % 16) * 5
+      p = circle(u.goal || field, k, radius)
       const ally = this.leaders.get(r.id)
-      if (u.rank % 2 === 1 && ally && ally !== u && dist(u, ally) > 68) {
-        p = ally
+      if (u.rank % 2 === 1 && ally && ally !== u && !ally.dead && !ally.leaving &&
+        ally.role !== 'e3' && dist(ally, field) < 128 && dist(u, ally) > 68) {
+        // Support the leader from separate positions around the objective.
+        // Steering every other aircraft at the same moving hull creates a pile-up.
+        p = circle(point((ally.x + field.x) / 2, (ally.z + field.z) / 2), k, radius)
         u.task = '编队支援'
       } else if (r.objective === 'patrol' || u.rank % 2) {
         const other = this.opponents.get(r.id)
@@ -970,7 +976,14 @@ export class Director extends Logistics {
           u.task = duties[phase]
         }
       }
-    } else p = point(field.x + u.rank * 7, field.z + u.rank * 4)
+    } else {
+      // Fan out across the inbound course. Global roster indices must
+      // never translate the destination hundreds of units eastward.
+      const origin = r.origin || u.gate || u
+      const course = heading(origin, field)
+      const side = Math.sin(u.rank * 2.399963) * 72
+      p = point(field.x - Math.sin(course) * side, field.z + Math.cos(course) * side)
+    }
     fly(u, p, height(u) + Math.sin(k) * 3, 15 + Math.sin(k) * 2, dt)
   }
   think() {

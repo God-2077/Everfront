@@ -163,13 +163,14 @@ export class Region extends Director {
         }
       while (s.health.length < sections.length) s.health.push(2)
       s.settings = { ...settings, ...s.settings }
-      // An existing west-apron guard drives to its new post. Service and
+      // Existing apron guards drive to their new posts. Service and
       // player orders retain priority, and all later returns use slotPos.
-      if ((s.fleetRevision ?? 0) < 2) {
+      const revision = s.fleetRevision ?? 0
+      if (revision < 3) {
         for (const u of s.units) {
           if (u.enemy || u.dead || u.staff || u.escort || u.order || u.manual || u.kind !== 'ground') continue
-          if (u.base === 0 && u.slot === 3 && u.mode === 'idle' && dist(u, slotPos(u)) > 0.5)
-            u.mode = 'parking'
+          const moved = u.base === 0 ? revision < 2 && u.slot === 3 : u.slot === 0 || u.slot === 1
+          if (moved && u.mode === 'idle' && dist(u, slotPos(u)) > 0.5) u.mode = 'parking'
         }
       }
       if (!s.fleetRevision)
@@ -286,7 +287,7 @@ export class Region extends Director {
       this.log('五座基地联网 · 5 支远巡编队在空', 'air')
     }
     initSupport(this)
-    s.fleetRevision = 2
+    s.fleetRevision = 3
     this.reindex()
     beginActions(this)
   }

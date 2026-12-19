@@ -5,6 +5,7 @@ import { move, slotPos, along, taxiPath, canLaunch } from './motion.js'
 import { taxiRadius } from './streets.js'
 import { withdrawal } from './campaign.js'
 const roles = ['fueler', 'ammo', 'maint']
+const carriesSupplies = (type) => type === 'fueler' || type === 'ammo'
 const names = { fueler: '加油', ammo: '装载弹药', maint: '机务检修', shop: '车辆检修', hangar: '入库检修' }
 const facilities = (s, i) => s.sites.filter((p) => p.base === i)
 const getSite = (w, id) => w.s.sites.find((p) => p.id === id)
@@ -321,18 +322,20 @@ function planStation(w, i, b) {
       u.task = '前往' + bay.name
       u.service = { bay: bay.id, type, stage: 'approach', start: u.hp, text: u.task }
     } else {
+      const offline = !depot(depotKind[type])
+      if (offline && !carriesSupplies(type)) continue
       const d = drivers
         .filter(
           (d) =>
             !d.service &&
-            !d.reloadRequested &&
+            (offline || !d.reloadRequested) &&
             d.hp >= 50 &&
-            d.fuel > d.tank * 0.15 &&
+            d.fuel > (offline ? 0 : d.tank * 0.15) &&
             d.role === type &&
-            (!d.capacity || d.stock >= d.capacity * 0.25),
+            (!d.capacity || d.stock >= (offline ? 0.001 : d.capacity * 0.25)),
         )
         .sort((a, b) => dist(a, u) - dist(b, u))[0]
-      if (!d || !depot(depotKind[type])) continue
+      if (!d) continue
       d.mode = 'idle'
       d.service = { type, unit: u.id, stage: 'travel' }
       d.task = '前往 ' + u.name
@@ -379,6 +382,12 @@ function supply(w, d, u, dt) {
   const job = d.service
   const p = job.bay && getSite(w, job.bay)
   if (job.stage === 'reload') {
+    // Release the reservation even if the depot was lost on the way there.
+    if (!p || (!p.hp && carriesSupplies(type))) {
+      back(d)
+      d.task = '返回待命'
+      return
+    }
     const pos = point(p.x - 5.4, p.z + 6.5)
     if (!move(d, pos, 6, dt)) return
     if (!p.hp || b.occupied) {
@@ -421,16 +430,21 @@ function supply(w, d, u, dt) {
     }
     job.stage = u.service.stage = 'work'
   }
-  const depot = w.s.sites
-    .filter((p) => p.base === d.base && p.kind === depotKind[type])
-    .sort((a, b) => b.hp - a.hp)[0]
-  if (!depot?.hp || b.occupied) {
+  // Mobile deliveries draw from onboard stock. Only maintenance needs a live workshop.
+  const efficiency = carriesSupplies(type)
+    ? 1
+    : w.s.sites.reduce(
+        (best, site) =>
+          site.base === d.base && site.kind === depotKind[type] ? Math.max(best, site.hp / 100) : best,
+        0,
+      )
+  if (!efficiency || b.occupied) {
     d.task = '等待设施恢复'
     u.service.text = d.task
     u.service.eta = null
     return
   }
-  const rate = (dt * depot.hp) / 100
+  const rate = dt * efficiency
   let remain, speed
   if (type === 'maint') {
     speed = 2.4
@@ -458,7 +472,7 @@ function supply(w, d, u, dt) {
     remain = u.maxArcs - u.arcs + u.maxRounds - u.rounds
   }
   job.full ??= remain + rate * speed
-  const data = { text: names[type], pct: 1 - remain / job.full, eta: remain / ((speed * depot.hp) / 100) }
+  const data = { text: names[type], pct: 1 - remain / job.full, eta: remain / (speed * efficiency) }
   Object.assign(job, data)
   Object.assign(u.service, data)
   d.task = names[type]
