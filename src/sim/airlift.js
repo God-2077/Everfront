@@ -1,7 +1,9 @@
 import { fields, layout, point, dist, nodes, roads, sections, roadFactor } from './map.js'
 import { clearLandingZone, landingSite, roadPoint } from './road-landing.js'
 import {
-  approachBusy,
+  runwayAvailable,
+  bookRunway,
+  crossingAprons,
   connector,
   mustYieldExit,
   taxiPath,
@@ -338,6 +340,7 @@ export class Airlift {
     const claim = (i) => {
       const b = s.bases[i]
       const owner = this.byId.get(b.apron)
+      if (!i && !u.heli && !owner && this.traffic.some(crossingAprons)) return false
       if (!owner && b.priorityArrival?.until > s.t && b.priorityArrival.id !== u.id) return false
       if (owner && !owner.dead && owner.lift && owner !== u) return false
       b.apron = u.id
@@ -388,7 +391,6 @@ export class Airlift {
       if (u.mode === 'liftCruise' && !claim(i)) return false
       if (u.heli) return true
       const b = s.bases[i]
-      b.arrivals ??= {}
       // A carrier leaving the stand joins from the east, upstream of returning
       // aircraft. Reserve the shared lane, not just one of the two strips.
       const arriving = u.mode === 'liftCruise'
@@ -404,8 +406,8 @@ export class Airlift {
         return false
       }
       const k = layout[i].strips.findIndex((strip, idx) => {
-        if (b.taken[idx] || b.arrivals[idx] > s.t || !usable(i, idx)) return false
-        if (arriving) return !approachBusy(this, i, idx)
+        if (!usable(i, idx) || !runwayAvailable(this, i, idx, arriving)) return false
+        if (arriving) return true
         return !s.units.some(
           (v) =>
             v !== u &&
@@ -422,10 +424,8 @@ export class Airlift {
       }
       delete b.airliftSlot
       if (!arriving) m.mergeLane = layout[i].strips[k].lane
-      u.strip = k
       u.liftStripBase = i
-      if (u.mode === 'liftCruise') b.arrivals[k] = s.t + 6
-      b.taken[k] = u.id
+      bookRunway(this, u, i, k, arriving)
       return true
     }
     if (u.mode === 'liftTaxi') {

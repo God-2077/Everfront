@@ -34,6 +34,7 @@ import { updatePulses } from './pulses.js'
 import { profile } from './theater.js'
 import { stepBeats, beginActions } from './beats.js'
 import { AirTraffic } from './traffic.js'
+import { sequenceRunways } from './runways.js'
 import { Director, raidNames } from './director.js'
 export { exportable } from './regional.js'
 export { space, types, levelsOfPressure } from './campaign.js'
@@ -423,6 +424,7 @@ export class Region extends Director {
       this.reindex()
       this.think()
       this.reindex()
+      sequenceRunways(this)
     }
     this.airTraffic.begin(s.units)
     this.streets.begin(s.units)
