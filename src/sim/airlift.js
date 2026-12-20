@@ -26,6 +26,34 @@ export const carrierType = (u) =>
   assets[u.role]?.capabilities.includes('lift') ? (assets[u.role].capabilities.includes('rotor') ? 'heli' : 'plane') : null
 export const liftNames = { plane: '运输机', heli: '运输直升机' }
 const apron = (i) => layout[i].apron
+// Turns can carry a holding helicopter just outside its initial approach radius.
+const heliApproach = (m) => (m.waitSince == null ? 22 : 40)
+
+// Keep arrival times on the flights so the queue survives a save, but a
+// cancelled, lost or out-of-position helicopter can't hold the apron.
+function apronTurn(world, i, u) {
+  const { s } = world
+  const priority = s.bases[i].priorityArrival
+  if (priority?.until > s.t) return priority.id === u.id
+  let first
+  for (const v of s.units) {
+    const m = v.lift
+    if (m?.waitSince == null || v.dead || v.mode !== 'liftCruise') continue
+    if ((m.leg === 0 ? m.from : m.base) !== i || dist(v, apron(i)) >= heliApproach(m)) continue
+    if (!world.operable(i, null, m.rescue && i === m.base)) continue
+    if (!first || m.waitSince < first.lift.waitSince) first = v
+  }
+  return !first || first === u
+}
+
+function finishLift(s, u) {
+  delete u.lift
+  u.mode = 'parked'
+  u.h = u.heli ? 0 : -Math.PI / 2
+  u.v = u.bank = 0
+  u.readyAt = s.t + 12
+}
+
 function apronRoute(u, i, home = false) {
   const p = apron(i),
     s = slotPos(u)
@@ -164,15 +192,17 @@ export class Airlift {
     o.via = carrierType(plane)
     plane.lift = { id, from, base, rescue: !!o.rescue, leg: plane.base === from ? 1 : 0, at: plane.base }
     const field = this.s.bases[plane.base]
-    if (!field.apron) {
+    // Empty helicopters can leave their own stand without using the cargo ramp.
+    const directPickup = plane.heli && plane.lift.leg === 0
+    if (!directPickup && !field.apron && apronTurn(this, plane.base, plane)) {
       field.apron = plane.id
       if (!plane.heli) plane.lift.mergeLane = layout[plane.base].strips[slotPos(plane).s].lane
     }
     plane.contact = plane.wing = plane.rank = 0
     plane.back = false
     plane.bank = 0
-    plane.path = apronRoute(plane, plane.base)
-    plane.mode = plane.base === from ? 'loadTaxi' : 'liftTaxi'
+    plane.path = directPickup ? [[plane.x, plane.z, 8, 3]] : apronRoute(plane, plane.base)
+    plane.mode = directPickup ? 'liftRoll' : plane.base === from ? 'loadTaxi' : 'liftTaxi'
     plane.task = plane.base === from ? '驶往装载区' : '前往接运'
     this.log(
       fields[plane.base].name + ' · ' + liftNames[o.via] + ' ' + plane.name + ' 接运 ' + o.total + ' 辆',
@@ -336,9 +366,9 @@ export class Airlift {
     const claim = (i) => {
       const b = s.bases[i]
       const owner = this.byId.get(b.apron)
-      if (!u.heli && !owner && this.traffic.some((v) => v.base === i && crossingAprons(v))) return false
-      if (!owner && b.priorityArrival?.until > s.t && b.priorityArrival.id !== u.id) return false
-      if (owner && !owner.dead && owner.lift && owner !== u) return false
+      if (owner && !owner.dead && owner.lift) return owner === u
+      if (!u.heli && this.traffic.some((v) => v.base === i && crossingAprons(v))) return false
+      if (!apronTurn(this, i, u)) return false
       b.apron = u.id
       return true
     }
@@ -482,7 +512,10 @@ export class Airlift {
       if (s.bases[m.at]?.apron === u.id) delete s.bases[m.at].apron
       u.mode = 'liftCruise'
     } else if (u.mode === 'liftCruise') {
-      const hold = point(pad.x - (u.heli ? 0 : 110), pad.z)
+      // Visitors have already turned for their gate. Empty resident helicopters
+      // land at their reserved stand, even while a transport occupies the ramp.
+      const directHome = u.heli && m.leg === 2
+      const hold = directHome ? slotPos(u) : point(pad.x - (u.heli ? 0 : 110), pad.z)
       // A common flight leader and stable slots until the approach split.
       const leader = m.leader && this.byId.get(m.leader)
       if (
@@ -507,25 +540,32 @@ export class Airlift {
         )
         return
       }
-      const near = dist(u, hold) < (u.heli ? 22 : 68)
+      const near = dist(u, hold) < (directHome ? 13 : u.heli ? heliApproach(m) : 68)
       // Protect a recovery flight's landing slot before another, slower
       // unloading cycle can start. Finish any operation already on the apron.
       if (m.rescue && !m.visitor && m.leg === 1 && dist(u, hold) < (u.heli ? 4200 : 5800)) {
         const b = s.bases[target]
         b.priorityArrival = { id: u.id, until: s.t + 4 }
       }
-      if (near && reserve(target)) {
-        if (u.heli)
+      if (near && u.heli && !directHome) m.waitSince ??= s.t
+      if (near && (directHome ? usable(target) : reserve(target))) {
+        delete m.waitSince
+        if (u.heli) {
+          if (directHome) m.toStand = true
           u.path = [
-            [pad.x, pad.z, 7, 8],
-            [pad.x, pad.z, 0, 2.5],
+            [hold.x, hold.z, 7, 8],
+            [hold.x, hold.z, 0, 2.5],
           ]
-        else approach(u, layout[target].strips[u.strip])
+        } else approach(u, layout[target].strips[u.strip])
         u.mode = 'liftFinal'
         u.task = '运输降落'
         return
       }
-      u.task = near ? '盘旋等待跑道' : travel
+      u.task = travel
+      if (near) {
+        if (!usable(target)) u.task = s.bases[target].occupied ? '等待基地恢复' : '等待跑道抢修'
+        else u.task = u.heli ? '盘旋等待装卸区' : '盘旋等待跑道'
+      }
       const layer = u.id % 7
       fly(
         u,
@@ -547,6 +587,7 @@ export class Airlift {
       if (!u.heli && u.y < 0.01) openThreshold(this, u)
       if (!u.heli && mustYieldExit(this, u)) return
       if (!along(u, dt)) return
+      if (m.toStand) return finishLift(s, u)
       m.at = target
       m.started = true
       const strip = layout[target].strips[u.strip]
@@ -610,11 +651,7 @@ export class Airlift {
       if (!u.path?.length) u.path = apronRoute(u, u.base, true)
       if (!along(u, dt)) return
       if (s.bases[m.at].apron === u.id) delete s.bases[m.at].apron
-      delete u.lift
-      u.mode = 'parked'
-      u.h = u.heli ? 0 : -Math.PI / 2
-      u.v = 0
-      u.readyAt = s.t + 12
+      finishLift(s, u)
     }
   }
   cancelLift(u) {
