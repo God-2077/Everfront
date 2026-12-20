@@ -106,6 +106,22 @@ test('one airport, reordered buildings and invalid references', () => {
   expect(compile).toThrow(/设施类型/)
 })
 
+test('graphics settings retain the full menu header and side margins', async ({ page }) => {
+  await page.goto(menu)
+  await button(page, '设置').click()
+  const title = page.getByRole('heading', { name: '画面设置' })
+  await expect(title).toBeVisible()
+  for (const [width, height] of [[1700, 935], [390, 844]]) {
+    await page.setViewportSize({ width, height })
+    const header = await page.locator('header').boundingBox()
+    const panel = await title.boundingBox()
+    expect(header.x).toBeGreaterThan(0)
+    expect(width - header.x - header.width).toBeCloseTo(header.x, 0)
+    expect(panel.x).toBeCloseTo(header.x, 0)
+    expect(panel.width).toBeLessThanOrEqual(header.width)
+  }
+})
+
 test('menu does not start simulation, failed restart protects both saves, retry loads the selected map', async ({
   page,
 }) => {

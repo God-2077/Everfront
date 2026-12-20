@@ -171,7 +171,7 @@ export function Menu({ initial, selected, error, enter }: MenuProps) {
   }, [screen, retry, maps.length])
 
   return (
-    <main className={'game-menu launch-' + screen}>
+    <main className="game-menu" data-screen={screen}>
       <header>
         {home ? (
           <span className="launch-eyebrow">

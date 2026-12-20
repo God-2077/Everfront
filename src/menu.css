@@ -25,7 +25,7 @@
     linear-gradient(90deg, #08151cf7, #09141cba 32%, #10161b14 78%),
     linear-gradient(0deg, #08131ddd, transparent 28%, transparent 75%, #0a141d55);
 }
-.launch-maps::after {
+.game-menu[data-screen='maps']::after {
   background: #09161ce8;
   backdrop-filter: blur(10px);
 }
