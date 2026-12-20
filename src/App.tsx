@@ -25,7 +25,7 @@ import {
   EyeOff,
   Focus,
   Fullscreen,
-  Github,
+  House,
   Hand,
   LocateFixed,
   Maximize,
@@ -56,6 +56,7 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react'
+import { Brand, RepositoryLink } from './Brand'
 import { command } from 'virtual:airfield'
 import type { EventLine, Mission, Order, Panel, UnitType, World } from './model'
 
@@ -90,28 +91,6 @@ const weatherNames: Record<string, string> = {
 }
 const seasons: Record<string, string> = { spring: '春季', summer: '夏季', autumn: '秋季', winter: '冬季' }
 
-export function RepositoryLink() {
-  return (
-    <a
-      className="repo-link"
-      href="https://github.com/God-2077/everfront"
-      target="_blank"
-      rel="noopener noreferrer"
-    >
-      <Github size={16} aria-hidden="true" />
-      Everfront · GitHub
-      <ArrowUpRight size={14} aria-hidden="true" />
-    </a>
-  )
-}
-export function Brand() {
-  return (
-    <div className="brand">
-      <img src="./mark.svg" alt="" />
-      <b>EVERFRONT</b>
-    </div>
-  )
-}
 function IconButton({
   icon: Icon,
   label,
@@ -679,7 +658,7 @@ function Options({ w }: { w: World }) {
             '大型编队每 12 至 21 模拟秒入境，最多同时四波。',
             '每 10 至 15 秒一波，约 30 辆车与空中编队同行，最多六波。',
             '每 7 至 10 秒一波，多基地同时遇袭，最多九波。',
-            '每 4 至 6 秒一波，最多十四波。五座基地都可能沦陷，恢复运作需要外援抵达。',
+            '每 4 至 6 秒一波，最多十四波。所有基地都可能沦陷，恢复运作需要外援抵达。',
           ][o.pressure]
         }
       </p>
@@ -703,7 +682,7 @@ function Options({ w }: { w: World }) {
       <p className="hint">
         {w.saveBlocked
           ? '旧档已保留，本局暂停保存。重置沙盘将删除旧档。'
-          : '自动保存基地编制、战损和任务进度，刷新后继续运行。'}
+          : '自动保存基地编制、战损和任务进度，选中此地图后可继续游戏。'}
       </p>
       {reset ? (
         <div className="confirm">
@@ -719,6 +698,9 @@ function Options({ w }: { w: World }) {
           重置沙盘
         </button>
       )}
+      <button className="reset" onClick={cmd('menu')}>
+        <House size={15} />返回主菜单
+      </button>
       <RepositoryLink />
     </>
   )
@@ -888,16 +870,7 @@ function Intervention({ w, raid, close }: { w: World; raid: boolean; close: () =
   const [custom, setCustom] = useState(false)
   const [escort, setEscort] = useState(true)
   const [mix, setMix] = useState<Record<string, number>>({ f16: 4, guard: 2, flak: 1 })
-  const aTypes = {
-    f16: '战斗机',
-    f15: '重型战斗机',
-    f35: '多用途机',
-    f22: '高速战斗机',
-    a10: '攻击机',
-    bomber: '轰炸机',
-    e3: '预警机',
-  }
-  const gTypes = { guard: '守备坦克', flak: '高射炮车', shield: '防空车', truck: '运输车' }
+  const { air: aTypes, ground: gTypes } = w.raidTypes
   const roles = Object.entries({ ...(type === 'ground' ? {} : aTypes), ...(type === 'air' ? {} : gTypes) })
   const sum = (types: Record<string, string>) => Object.keys(types).reduce((n, k) => n + (mix[k] || 0), 0)
   const planes = type === 'ground' ? 0 : custom ? sum(aTypes) : +air
@@ -1550,6 +1523,7 @@ export function App({ w }: { w: World }) {
             版存档。检测到旧版或受损数据，已暂停自动保存。删除后将开始新沙盘，此操作无法撤销。
           </p>
           <button onClick={() => setKeepSave(true)}>保留旧档，临时游玩</button>
+          <button onClick={cmd('menu')}>返回地图列表</button>
           <button className="primary red" onClick={() => command('reset')}>
             删除旧档并重新开始
           </button>

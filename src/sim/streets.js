@@ -1,58 +1,15 @@
-import { X, Z, fields, layout, clamp, dist } from './map.js'
+import { assets, X, Z, layout, clamp, dist } from './map.js'
 import { inLandingZone } from './road-landing.js'
 
 // Per-world, per-tick reservations. Navigation scratch never enters a save file.
 const owners = new WeakMap()
-export const obstacles = layout.map((l) =>
-  l.sites
-    .filter((p) => p.kind !== 'strip')
-    .map((p) => {
-      const [a, b] = {
-        hangar: [6.4, 5.4],
-        shop: [7, 5.8],
-        store: [6, 5],
-        fuel: [6, 5],
-        tower: [3, 3],
-        depot: [4, 4],
-        power: [3, 3],
-        radar: [4, 4],
-        battery: [3, 3],
-      }[p.kind] || [3.25, 3.4]
-      return { ...p, a, b }
-    }),
-)
-// Non-interactive warehouse rows and container yards use the same
-// footprints as the regional scenery.
-for (const d of [-1, 1]) {
-  for (const x of [90, 103])
-    for (const z of [-46, -7, 32]) obstacles[0].push({ x: d * x, z, a: 5.55, b: 6.35 })
-  for (const z of [-53, -17, 20]) obstacles[0].push({ x: d * 120, z, a: 3.4, b: 7.7 })
-  obstacles[0].push({ x: d * 88, z: -99, a: 7, b: 4.1 })
-}
-for (let i = 1; i < fields.length; i++) {
-  const b = fields[i]
-  obstacles[i].push(
-    { x: b.x - 19, z: b.z + 14, a: 8.6, b: 3.3 },
-    { x: b.x + 7.8, z: b.z + 14, a: 6.7, b: 3.1 },
-  )
-}
-// Include the non-interactive legacy buildings and keep the rotor apron clear.
-for (const [x, z, a, b] of [
-  [-24, -35, 5.6, 6.4],
-  [4, -34, 4.5, 3.3],
-  [30, -32.5, 4, 3.6],
-  [52, 32, 6.8, 5.2],
-  [40, 42, 6.8, 5.2],
-  [38, 36, 5.4, 3.4],
-  [27, -21.6, 3.8, 3.7],
-  [32.5, -21.6, 3.8, 3.7],
-  [-70.6, -5.8, 3.4, 3.4],
-  [41.2, -9.2, 3.3, 3.4],
-  [2.8, 30.4, 3.3, 3.3],
-  [-41, -41, 9.4, 6.2],
-  [-4, 32, 4.5, 3.9],
+export const obstacles = layout.map((l) => [
+  ...l.sites.filter((p) => p.kind !== 'strip').map((p) => {
+    const [a, b] = assets[p.type].footprint
+    return { ...p, a, b }
+  }),
+  ...l.decor,
 ])
-  obstacles[0].push({ x, z, a, b })
 for (const [i, l] of layout.entries()) {
   for (const p of l.stands) if (p.heli) obstacles[i].push({ x: p.x, z: p.z, a: 4, b: 4, pad: true })
   for (const shop of l.sites.filter((p) => p.kind === 'shop'))
@@ -61,9 +18,17 @@ for (const [i, l] of layout.entries()) {
 const sep = 3.45
 const key = (x, z) => Math.floor(x / 8) * 8192 + Math.floor(z / 8)
 const turns = [0, 0.32, -0.32, 0.66, -0.66, 1.04, -1.04, 1.37, -1.37, 1.68, -1.68, 2.2, -2.2, Math.PI]
+const bounds = obstacles.map((list) => ({
+  x0: Math.min(...list.map(p => p.x - p.a)) - 4,
+  x1: Math.max(...list.map(p => p.x + p.a)) + 4,
+  z0: Math.min(...list.map(p => p.z - p.b)) - 4,
+  z1: Math.max(...list.map(p => p.z + p.b)) + 4,
+}))
 const boxes = (x, z) => {
-  for (let i = 0; i < fields.length; i++)
-    if (Math.abs(x - fields[i].x) < 238 && Math.abs(z - fields[i].z) < 264) return obstacles[i]
+  for (let i = 0; i < bounds.length; i++) {
+    const b = bounds[i]
+    if (x >= b.x0 && x <= b.x1 && z >= b.z0 && z <= b.z1) return obstacles[i]
+  }
 }
 const inside = (p, x, z) => Math.abs(x - p.x) < p.a && Math.abs(z - p.z) < p.b
 function blocked(blocks, u, x, z) {
@@ -211,16 +176,14 @@ function detour(u, p, c, blocks) {
 }
 // Half of the larger of length and span at the rendered scale, with
 // clearance for the tail and wing tips as the aircraft turns.
-const taxiRadii = { e3: 2.85, kc46: 3.05, c130: 2.45, c17: 3.2 }
-export const maxTaxiRadius = Math.max(...Object.values(taxiRadii))
-export const taxiRadius = (u) => taxiRadii[u.role] ?? 1.825
+export const maxTaxiRadius = Math.max(...Object.values(assets).map(a => a.taxiRadius ?? 0))
+export const taxiRadius = (u) => assets[u.role]?.taxiRadius ?? 1.825
 // Use the same clearance from either side of a vehicle/aircraft encounter.
 const vehicleGap = (v) => (v.kind === 'air' ? Math.max(sep, taxiRadius(v) + 1.15) : sep)
 // On the final straight into a stand the fuselages are parallel. Use
 // scaled half-spans across the row, retaining full clearance in turns.
-const halfSpans = { e3: 2.55, kc46: 2.8, c130: 2.35, c17: 3 }
 function aircraftGap(u, v) {
-  const width = (halfSpans[u.role] ?? 1.5) + (halfSpans[v.role] ?? 1.5)
+  const width = (assets[u.role]?.halfSpan ?? 1.5) + (assets[v.role]?.halfSpan ?? 1.5)
   if (
     (v.mode === 'parked' || v.mode === 'queued') &&
     Math.abs(Math.cos(u.h)) < 0.04 &&

@@ -136,7 +136,7 @@ function damageParticles(dt) {
   const flameRate = 145 / burningSites.length;
   for (const p of burningSites) {
     const r = ruins.get(p.id);
-    const oil = p.kind === 'fuel' || p.name === '燃料站',
+    const oil = p.kind === 'fuel' || p.type === 'tankFarm',
       strip = p.kind === 'strip',
       d = r.d;
     const power = (oil ? 1.65 : 1) * d;

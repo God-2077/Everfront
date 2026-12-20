@@ -114,6 +114,10 @@ function units() {
   }
   return list;
 }
+// Orthographic camera spans 6000 / zoom vertically. Leave room for HUD labels.
+function chartZoom() {
+  return Math.min(4890 / mapBounds.h, (5400 * innerWidth) / (mapBounds.w * innerHeight));
+}
 function wideView() {
   view.focus = null;
   view.fixed = false;
@@ -122,7 +126,7 @@ function wideView() {
   view.az = 90;
   view.el = 78;
   view.point.set(0, 0, 0);
-  view.zoom = Math.min(0.194, (0.15 * innerWidth) / innerHeight);
+  view.zoom = chartZoom();
 }
 function overview(snap = false) {
   view.fixed = false;
@@ -138,6 +142,13 @@ function overview(snap = false) {
   view.zoom = view.base
     ? clamp((60 * innerWidth) / innerHeight / 1.72, 36, 68) * 1.65
     : clamp((15 * innerWidth) / innerHeight, 14, 22);
+  const frame = mapSim.layout[view.base].view;
+  if (frame) {
+    const [x, z, zoom, az] = frame;
+    view.point.set(b.x + x, 2, b.z + z);
+    view.az = az;
+    view.zoom = zoom * Math.min(1, innerWidth / innerHeight / 1.65);
+  }
   if (snap) {
     CFG.zoom = view.zoom;
     CFG.camElev = view.el;
@@ -177,7 +188,11 @@ function focusUnit(id) {
 function panMap(x, y) {
   const px = (x - 0.5) * mapBounds.w,
     pz = (y - 0.5) * mapBounds.h;
-  const base = mapSim.fields.findIndex((b) => Math.hypot(b.x - px, b.z - pz) < 1060);
+  let base = -1, nearest = 1060;
+  mapSim.fields.forEach((b, i) => {
+    const distance = Math.hypot(b.x - px, b.z - pz);
+    if (distance < nearest) { base = i; nearest = distance; }
+  });
   if (base >= 0) {
     view.base = base;
     overview();
@@ -193,7 +208,7 @@ function zoomBy(factor) {
   view.overview = false;
   view.wide = false;
   if (view.el < 6 && view.zoom * factor < 60) view.el = 28;
-  view.zoom = clamp(view.zoom * factor, Math.min(0.145, (0.12 * innerWidth) / innerHeight), 475);
+  view.zoom = clamp(view.zoom * factor, chartZoom() * 0.75, 475);
 }
 function updateView(dt) {
   markers = units();
@@ -518,7 +533,8 @@ function paintMap() {
   const map = document.getElementById('map');
   if (!map || uiHidden) return;
   const ctx = map.getContext('2d'),
-    { w, h } = mapBounds;
+    { w, h } = mapBounds,
+    size = w / 36000;
   ctx.setTransform(map.width / w, 0, 0, map.height / h, map.width / 2, map.height / 2);
   ctx.fillStyle = '#16272b';
   ctx.fillRect(-w / 2, -h / 2, w, h);
@@ -557,12 +573,12 @@ function paintMap() {
     path(
       r.pts.map((p) => [p.x, p.z]),
       ['#ff755c', '#f0b65c', '#687c73'][world.s.health[r.i]],
-      105,
+      105 * size,
     );
   for (const [i, b] of mapSim.fields.entries()) {
     ctx.save();
     ctx.translate(b.x, b.z);
-    ctx.scale(15, 15);
+    ctx.scale(15 * size, 15 * size);
     ctx.translate(-b.x, -b.z);
     ctx.fillStyle = '#152c35';
     ctx.fillRect(b.x - 65, b.z - 43, 130, 86);
@@ -579,11 +595,11 @@ function paintMap() {
       const p = screenGround(x, y, 0);
       return [p.x, p.z];
     });
-    path([...corners, corners[0]], '#ffda7f', 96, '#ffe39214');
+    path([...corners, corners[0]], '#ffda7f', 96 * size, '#ffe39214');
     ctx.strokeStyle = amber;
-    ctx.lineWidth = 64;
+    ctx.lineWidth = 64 * size;
     ctx.beginPath();
-    ctx.arc(CAM_TGT.x, CAM_TGT.z, 460, 0, TAU);
+    ctx.arc(CAM_TGT.x, CAM_TGT.z, 460 * size, 0, TAU);
     ctx.stroke();
   }
   for (const m of markers) {
@@ -593,7 +609,7 @@ function paintMap() {
     if (m.air) {
       ctx.save();
       ctx.translate(x, z);
-      ctx.scale(14, 14);
+      ctx.scale(14 * size, 14 * size);
       ctx.rotate(m.h);
       ctx.beginPath();
       ctx.moveTo(18, 0);
@@ -601,7 +617,7 @@ function paintMap() {
       ctx.lineTo(-9, 10);
       ctx.fill();
       ctx.restore();
-    } else ctx.fillRect(x - 123, z - 123, 246, 246);
+    } else ctx.fillRect(x - 123 * size, z - 123 * size, 246 * size, 246 * size);
   }
 }
 

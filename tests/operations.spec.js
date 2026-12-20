@@ -79,6 +79,16 @@ test('ground crews reserve workstations, animate doors, finish and release after
   expect(w.s.sites.every((p) => !p.door)).toBeTruthy()
   expect(w.s.units.filter((u) => u.staff && u.capacity && u.stock < u.capacity).length).toBeGreaterThan(0)
 })
+test('a stocked support vehicle can dispatch while the station fuel depot is offline', () => {
+  const w = build()
+  const u = w.assigned(1, 'air').find((u) => u.mode === 'parked')
+  const truck = w.s.units.find((v) => v.base === 1 && v.role === 'fueler')
+  w.s.sites.find((p) => p.kind === 'fuel' && p.base === 1).hp = 0
+  u.fuel = 10
+  run(w, 1)
+  expect(u.service.driver).toBe(truck.id)
+})
+
 test('physical stocks, damaged depot, loss of a booked vehicle, requeue and replacement', () => {
   const w = build(),
     u = w.assigned(1, 'air').find((u) => u.mode === 'parked'),
@@ -86,10 +96,12 @@ test('physical stocks, damaged depot, loss of a booked vehicle, requeue and repl
   const d = w.s.units.find((v) => v.base === 1 && v.role === 'fueler')
   u.fuel = 10
   depot.hp = 0
+  d.stock = 0
   run(w, 1)
   expect(u.waitFor).toBe('fueler')
   expect(u.service).toBeUndefined()
   depot.hp = 100
+  d.stock = d.capacity
   run(w, 2)
   expect(u.service.driver).toBe(d.id)
   w.loss(d)

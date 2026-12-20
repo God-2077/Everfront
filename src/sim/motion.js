@@ -1,7 +1,6 @@
 import {
   clamp,
   groundPace,
-  eastTaxi,
   outerLane,
   dist,
   fields,
@@ -189,12 +188,12 @@ const thresholdClear = (u, r) => Math.abs(u.z - r.z) < 1 && u.x > r.x - r.w + 21
 
 export function crossingAprons(u) {
   if (u.mode !== 'approach' && u.mode !== 'taxiIn') return false
-  if (u.dead || u.gone || u.base !== 0 || u.kind !== 'air' || u.heli || !(u.strip >= 0)) return false
-  const strips = layout[0].strips,
+  if (u.dead || u.gone || u.kind !== 'air' || u.heli || !(u.strip >= 0)) return false
+  const strips = layout[u.base].strips,
     home = strips[slotPos(u).s]
   return (
     strips[u.strip]?.lane !== home.lane &&
-    (u.mode === 'approach' || Math.abs(u.z - home.lane) > 1 || u.x > home.w)
+    (u.mode === 'approach' || Math.abs(u.z - home.lane) > 1 || u.x > home.x + home.w)
   )
 }
 
@@ -211,7 +210,7 @@ export function runwayAvailable(world, base, strip, arriving) {
   }
   const lead = owner(strip)
   if (lead && (!arriving || !onFinal(lead))) return false
-  const shared = !base && strip < 2
+  const shared = field.paired
   if (shared) {
     const other = owner(1 - strip)
     // The turn onto 09R crosses 09L. Neither direction may enter
@@ -262,25 +261,30 @@ export function bookRunway(world, u, base, strip, arriving) {
   b.lastArrival ??= {}
   b.lastArrival[layout[base].strips[strip].lane] = arriving
 }
-export function connector(from, to) {
-  const x = (z) => (z === -216 || z === -148 || z === 103 ? eastTaxi : 78)
+export function connector(base, from, to) {
+  const { strips, apron, junction } = layout[base]
+  const x = (z) => strips.find((r) => r.lane === z)?.connector ?? apron.link
   const a = x(from),
-    b = x(to)
+    b = to == null ? apron.link : x(to)
   return [
     [a, from, 0, 6],
     ...(a === b
       ? []
       : [
-          [a, 55, 0, 6],
-          [b, 55, 0, 6],
+          [a, junction, 0, 6],
+          [b, junction, 0, 6],
         ]),
-    [b, to, 0, 6],
+    [b, to ?? apron.z, 0, to == null ? 5 : 6],
   ]
 }
 // The two central runways cross the same eastbound clearance line.
 export function mustYieldExit(world, u) {
-  if ((u.liftStripBase ?? u.base) !== 0 || u.strip < 0 || u.strip > 1 || u.x < 52 || u.y > 1) return false
-  const b = world.s.bases[0],
+  const base = u.liftStripBase ?? u.base
+  const strip = layout[base].strips[u.strip]
+  if (!strip?.paired || u.y > 1) return false
+  const edge = layout[base].strips[0].x + layout[base].strips[0].w
+  if (u.x < edge - 12) return false
+  const b = world.s.bases[base],
     owner = world.byId.get(b.exitOwner)
   // Hold the junction through the turn, including the last few metres
   // on the parallel lane. A carrier at the cargo stand no longer owns it.
@@ -289,12 +293,12 @@ export function mustYieldExit(world, u) {
     owner !== u &&
     !owner.dead &&
     !owner.gone &&
-    owner.x >= 52 &&
-    owner.x < 71 &&
-    owner.z >= -2.1 &&
-    owner.z <= 23 &&
+    owner.x >= edge - 12 &&
+    owner.x < edge + 7 &&
+    owner.z >= strip.lane - 0.1 &&
+    owner.z <= layout[base].strips[1].z + 1 &&
     owner.y < 1 &&
-    (landingRoll(owner) || (owner.x > 56 && ['taxiIn', 'loadTaxi'].includes(owner.mode)))
+    (landingRoll(owner) || (owner.x > edge - 8 && ['taxiIn', 'loadTaxi'].includes(owner.mode)))
   ) {
     u.v = 0
     return true
@@ -310,7 +314,7 @@ export function holdingPoint(u) {
 // Choose a turnoff once, at touchdown. The central pair has a different
 // pavement layout. Transfers and heavy aircraft use the full-length roll.
 function chooseTurnoff(world, u, pad) {
-  if (u.strip !== pad.s || (!u.base && u.strip < 2) || ['c130', 'c17', 'kc46', 'e3'].includes(u.role)) return
+  if (u.strip !== pad.s || layout[u.base].strips[u.strip].paired || ['c130', 'c17', 'kc46', 'e3'].includes(u.role)) return
   const r = layout[u.base].strips[u.strip]
   // These are the two intermediate links painted by buildRegion.
   for (const x of [r.x, r.x + r.w / 2]) {
@@ -346,7 +350,7 @@ function chooseTurnoff(world, u, pad) {
 }
 
 function turnoffX(u, r) {
-  return u.exitX ?? (!u.base && u.strip < 2 ? 64 : r.x + r.w - 2)
+  return u.exitX ?? (r.paired ? r.x + layout[u.base].strips[0].w : r.x + r.w - 2)
 }
 
 // Recheck the westbound stream at every link, including full-length exits.
@@ -457,7 +461,7 @@ export function moveAir(world, u, dt) {
       return
     }
     const strip = layout[u.base].strips[pad.s]
-    if (!world.operable(u.base, pad.s) && !(u.base === 0 && pad.s === 0 && world.operable(0, 1))) return
+    if (!world.operable(u.base, pad.s) && !(strip.paired && world.operable(u.base, 1 - pad.s))) return
     const held = s.bases[u.base].airliftSlot
     if (held?.until > s.t && held.lane === strip.lane) return
     const carrier = world.byId.get(s.bases[u.base].apron)
@@ -613,7 +617,7 @@ export function moveAir(world, u, dt) {
     u.mode = 'taxiIn'
     const x = turnoffX(u, strip)
     const lane = layout[u.base].strips[pad.s].lane
-    const transfer = lane === strip.lane ? [] : connector(strip.lane, lane)
+    const transfer = lane === strip.lane ? [] : connector(u.base, strip.lane, lane)
     u.path = taxiPath(u, [
       [x, strip.z, 0, 3],
       [x, strip.lane, 0, 3],

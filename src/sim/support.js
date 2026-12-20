@@ -1,10 +1,9 @@
 import { unpair, rendezvousFuel, stowBoom } from './docking.js'
-import { fields, layout, dist, point, nodes, clamp } from './map.js'
+import { deployment, fields, layout, dist, point, nodes, clamp } from './map.js'
 import { provision, empty, lowAmmo, needFuel, depotKind, weaponBlocked } from './stores.js'
 import { move, slotPos, along, taxiPath, canLaunch } from './motion.js'
 import { taxiRadius } from './streets.js'
 import { withdrawal } from './campaign.js'
-const roles = ['fueler', 'ammo', 'maint']
 const carriesSupplies = (type) => type === 'fueler' || type === 'ammo'
 const names = { fueler: '加油', ammo: '装载弹药', maint: '机务检修', shop: '车辆检修', hangar: '入库检修' }
 const facilities = (s, i) => s.sites.filter((p) => p.base === i)
@@ -16,7 +15,7 @@ const back = (u) => {
   delete u.waitFor
 }
 function dispatchStaff(w, i, slot, initial) {
-  const u = w.make(i, 'ground', slot, roles[slot % 3])
+  const u = w.make(i, 'ground', slot, deployment[i].staff[slot])
   u.staff = true
   u.task = '后勤待命'
   Object.assign(u, initial ? layout[i].bays[slot] : nodes[fields[i].entry])
@@ -28,10 +27,10 @@ function dispatchStaff(w, i, slot, initial) {
 export function initSupport(w) {
   const { s } = w
   for (const [i, b] of s.bases.entries()) {
-    b.control ??= 100
+    b.control ??= deployment[i].control
     b.relief ??= 0
-    b.fuel ??= i ? 2100 : 10800
-    b.ammo ??= i ? 3200 : 15600
+    b.fuel ??= deployment[i].fuel
+    b.ammo ??= deployment[i].ammo
     b.missingStaff ??= {}
     if (!s.serviceVersion) for (const slot of layout[i].bays.keys()) dispatchStaff(w, i, slot, true)
     for (const p of facilities(s, i)) {
@@ -257,8 +256,8 @@ function planStation(w, i, b) {
   const depot = (type) => sites.find((p) => p.kind === type && p.hp > 0)
   if (b.occupied) return
   for (const [kind, key, rate, max] of [
-    ['fuel', 'fuel', 5, i ? 2100 : 10800],
-    ['store', 'ammo', 8, i ? 3200 : 15600],
+    ['fuel', 'fuel', 5, deployment[i].fuelCapacity],
+    ['store', 'ammo', 8, deployment[i].ammoCapacity],
   ]) {
     const health = sites.reduce((n, p) => n + (p.kind === kind ? p.hp : 0), 0)
     if (health) b[key] = Math.min(max, b[key] + (rate * health) / 100)
@@ -418,8 +417,8 @@ function supply(w, d, u, dt) {
   if (job.stage === 'travel') {
     if (u.heli) {
       // Connect from the perimeter. A hose may reach an inner stand, a truck may not.
-      const b = fields[u.base]
-      const z = u.base ? b.z + 24 : u.z < 0 ? u.z + 6 : u.z <= 38 ? 26 : 50
+      const { serviceZ } = home(u)
+      const z = serviceZ == null ? u.z + 6 : fields[u.base].z + serviceZ
       const stop = point(u.x, z)
       if (dist(d, stop) > 1.7 && !move(d, stop, 6, dt)) return
     } else {

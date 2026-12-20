@@ -6,6 +6,7 @@ import { provision, consume } from './stores.js'
 import { Traffic } from './streets.js'
 import { issue, manualMove } from './orders.js'
 export { progress, issue }
+export { obstacles } from './streets.js'
 export { outerLane, eastTaxi } from './map.js'
 export { commandsFor } from './orders.js'
 import {
@@ -13,7 +14,10 @@ import {
   groundPace,
   roadCost,
   fields,
-  defensePostRole,
+  assets,
+  deployment,
+  mapId,
+  mapRevision,
   labels,
   layout,
   itineraries,
@@ -97,10 +101,13 @@ const modes = {
   fall: '坠落',
 }
 export const saveVersion = 5
-export const strength = [
-  { air: 76, ground: 52 },
-  ...Array.from({ length: 4 }, () => ({ air: 10, ground: 9 })),
-]
+export { assets, mapId, mapRevision, terrain } from './map.js'
+export const strength = deployment.map((base) => base.strength)
+export function compatibleSave(raw) {
+  return raw?.version === saveVersion && raw.bases?.length === fields.length && Array.isArray(raw.units) &&
+    (raw.mapId == null ? mapId === 'songling' && mapRevision === 1 :
+      raw.mapId === mapId && raw.mapRevision === mapRevision)
+}
 export class Region extends Director {
   constructor(settings, saved = null, seed = 3701) {
     super()
@@ -112,7 +119,7 @@ export class Region extends Director {
     this.opponents = new Map()
     this.byId = new Map()
     this.raidIndex = new Map()
-    if (saved && saved.version !== saveVersion) throw Error('incompatible save')
+    if (saved && !compatibleSave(saved)) throw Error('incompatible save')
     this.s = saved || {
       version: saveVersion,
       seq: 0,
@@ -136,17 +143,20 @@ export class Region extends Director {
       recall: false,
     }
     const { s } = this
+    s.mapId = mapId
+    s.mapRevision = mapRevision
+    s.initialStrength ??= strength.map((b) => ({ ...b }))
     s.pulses ??= []
     s.clips ??= []
-    if (saved && !(s.serviceVersion >= 4)) {
-      for (const p of s.sites) {
-        const site = layout[p.base]?.sites.find((q) => q.id === p.id)
-        if (site) Object.assign(p, { kind: site.kind, x: site.x, z: site.z })
-      }
-    }
     if (saved) {
-      for (const L of layout)
-        for (const site of L.sites) if (!s.sites.some((p) => p.id === site.id)) s.sites.push({ ...site })
+      const previous = new Map(s.sites.map((p) => [p.id, p]))
+      s.sites = layout.flatMap((L, i) => {
+        s.bases[i].side ??= deployment[i].side
+        return L.sites.map((site) => {
+          const existing = previous.get(site.id)
+          return { ...existing, ...site, hp: existing?.hp ?? site.hp }
+        })
+      })
       if (s.health.length < sections.length) {
         for (const u of s.units)
           if (u.mode === 'waiting') {
@@ -186,6 +196,7 @@ export class Region extends Director {
         const goal = { ...strength[i] }
         s.bases.push({
           goal,
+          side: deployment[i].side,
           threat: 0,
           level: 0,
           floor: 0,
@@ -196,95 +207,24 @@ export class Region extends Director {
           taxi: {},
         })
         s.sites.push(...L.sites.map((p) => ({ ...p })))
-        const group = i
-          ? ['f16', 'f35', 'a10', 'f15', 'f22', 'f16', 'a10', 'f35']
-          : [
-              'f16',
-              'f15',
-              'f35',
-              'f22',
-              'a10',
-              'f15',
-              'f16',
-              'e3',
-              'kc46',
-              'c130',
-              'c17',
-              'f16',
-              'f15',
-              'mq9',
-              'f35',
-              'f22',
-              'a10',
-              'f16',
-              'f15',
-              'f22',
-              'a10',
-              'f16',
-              'f35',
-              'f15',
-            ]
-        if (!i)
-          while (group.length < 50) group.push(['f16', 'a10', 'f22', 'f35', 'f15', 'f16'][group.length % 6])
-        else group.push('c130')
-        group.forEach((role, k) => this.make(i, 'air', !i && k >= 39 ? k + 6 : k, role))
-        for (let j = 0; j < (i ? 1 : 10); j++)
-          this.make(i, 'air', (i ? 14 : 63) + j, ['uh60', 'ah64', 'uh1'][j % 3])
-        if (!i) {
-          for (const [j, role] of [
-            'c17',
-            'c130',
-            'c17',
-            'e3',
-            'kc46',
-            'f15',
-            'f22',
-            'f35',
-            'a10',
-            'f16',
-            'f15',
-            'f35',
-          ].entries())
-            this.make(0, 'air', 75 + j, role)
-          for (let j = 0; j < 4; j++) this.make(0, 'air', 91 + j, 'uh60')
+        const { units, patrol } = deployment[i]
+        const aircraft = new Map()
+        for (const { type, slot } of units) {
+          const u = this.make(i, assets[type].type, slot, type)
+          if (u.kind === 'air') aircraft.set(slot, u)
         }
-        for (let j = 0; j < goal.ground; j++)
-          this.make(
-            i,
-            'ground',
-            j,
-            j < L.posts
-              ? defensePostRole(i, j)
-              : ['engineer', 'shield', 'truck', 'guard', 'engineer', 'flak', 'truck', 'guard'][
-                  (j - L.posts) % 8
-                ],
-          )
+        if (!patrol.length) continue
         const wing = ++s.seq
-        this.assigned(i, 'air')
-          .slice(0, 2)
-          .forEach((u, k) => {
-            const tour = itineraries[i][0],
-              zone = tour[0],
-              p = i ? point(fields[i].x * 1.12, fields[i].z * 1.15) : point(-18, 23)
-            Object.assign(u, {
-              mode: 'flight',
-              wing,
-              rank: k,
-              x: p.x + k * 6,
-              z: p.z + k * 5,
-              h: i ? 0.2 : 2.5,
-              y: 14 + k,
-              since: 0,
-              duration: 300 + i * 8,
-              task: '航路巡逻',
-              zone,
-              tour,
-              leg: 0,
-            })
+        for (const [rank, p] of patrol.entries()) {
+          const tour = itineraries[i][p.tour]
+          Object.assign(aircraft.get(p.slot), {
+            mode: 'flight', wing, rank, x: p.x, z: p.z, y: p.y, h: p.h,
+            since: 0, duration: p.duration, task: '航路巡逻', zone: tour[0], tour, leg: 0,
           })
+        }
       }
-      this.log('松岭六条跑道就绪 · 北翼运输区开放', 'ok')
-      this.log('五座基地联网 · 5 支远巡编队在空', 'air')
+      this.log(fields[0].name + ' · ' + layout[0].strips.length + ' 条跑道就绪', 'ok')
+      this.log(fields.length + ' 座基地联网 · ' + deployment.filter(b => b.patrol.length).length + ' 支远巡编队在空', 'air')
     }
     initSupport(this)
     s.fleetRevision = 3
@@ -319,7 +259,8 @@ export class Region extends Director {
     const { s } = this,
       id = ++s.seq,
       air = kind === 'air'
-    const heli = ['uh1', 'uh60', 'ah64'].includes(role)
+    const def = assets[role]
+    const heli = def.capabilities.includes('rotor')
     const name = enemy
       ? (air ? 'RED ' : '赤队 ') + id
       : air
@@ -334,7 +275,8 @@ export class Region extends Director {
       enemy,
       role,
       heli,
-      hp: 100,
+      hp: def.hp,
+      maxHp: def.hp,
       rank: 0,
       task: '轮值',
       bank: 0,
@@ -342,8 +284,8 @@ export class Region extends Director {
       wing: 0,
       contact: 0,
       zone: 0,
-      fast: ['f16', 'f15', 'f35', 'f22', 'a10'].includes(role),
-      strike: ['a10', 'f35', 'ah64', 'mq9', 'f15'].includes(role),
+      fast: def.capabilities.includes('fast'),
+      strike: def.capabilities.includes('strike'),
       mode: air ? 'parked' : 'idle',
       readyAt: 0,
       flown: 0,
@@ -352,7 +294,8 @@ export class Region extends Director {
       h: air && !heli ? -Math.PI / 2 : 0,
       reserve: (role === 'shield' || role === 'flak') && slot >= layout[base].posts,
     }
-    const p = slotPos(u)
+    // Visitors and support staff are placed at the border or in their own bay.
+    const p = slotPos(u) ?? fields[base]
     Object.assign(u, point(p.x, p.z))
     provision(u)
     s.units.push(u)
@@ -543,7 +486,7 @@ export class Region extends Director {
       const count = s.units.filter(
         (u) => !u.dead && !u.enemy && !u.external && !u.staff && u.kind === kind,
       ).length
-      if (count !== strength.reduce((n, b) => n + b[kind], 0) + s.arrived[kind] - s.casualties[kind])
+      if (count !== s.initialStrength.reduce((n, b) => n + b[kind], 0) + s.arrived[kind] - s.casualties[kind])
         throw Error('ledger mismatch ' + kind + ' ' + count)
     }
     const slots = new Set()
@@ -563,6 +506,7 @@ export class Region extends Director {
         throw Error('invalid resources ' + u.id)
       if (!(Math.abs(u.x) <= X && Math.abs(u.z) <= Z && Number.isFinite(u.y + u.h)))
         throw Error('off map ' + JSON.stringify(u))
+      if (!fields[u.base] || assets[u.role]?.type !== u.kind) throw Error('invalid unit ' + u.id)
       if (u.dead || u.enemy || u.escort || u.staff) continue
       if (u.assignment || u.contact) {
         const wing = this.responses.get(u.wing)

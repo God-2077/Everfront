@@ -101,6 +101,7 @@ export interface Station {
   eta: Record<Order, number>
 }
 export interface World {
+  raidTypes: Record<Order, Record<string, string>>
   roomRed: Record<Order, number>
   mode: 'observe' | Order
   chosen: string[]
@@ -184,4 +185,17 @@ export interface World {
   hidden: boolean
   fps: number
   calls: number
+}
+
+export type Graphics = Pick<Settings, 'quality' | 'distance' | 'shadows' | 'bloom'>
+export interface MapEntry {
+  id: string
+  name: string
+  description: string
+  revision: number
+  preview: {
+    bounds: [number, number]
+    fields: { id: string; name: string; at: [number, number] }[]
+    roads: (string | [number, number])[][]
+  }
 }

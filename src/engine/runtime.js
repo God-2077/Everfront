@@ -222,6 +222,9 @@ function raidStatus(r) {
     focus: members.length ? 'u' + members[0].id : null,
   };
 }
+const raidTypes = Object.fromEntries(
+  Object.entries(mapSim.types).map(([kind, ids]) => [kind, Object.fromEntries(ids.map(id => [id, mapSim.assets[id].name]))]),
+);
 function snapshot() {
   const s = world.s,
     list = units().map(({ p, color, label, h, actor, ...u }) => ({
@@ -273,6 +276,7 @@ function snapshot() {
     commandBase: s.command ?? 0,
     saveBlocked,
     saveVersion: mapSim.saveVersion,
+    raidTypes,
     roomRed: mapSim.space(s),
     radar: { ...view.radar },
     mode: view.mode,
@@ -471,11 +475,25 @@ function command(action, arg, value) {
         );
       }
       break;
-    case 'reset':
+    case 'menu':
+      if (!saveBlocked && !checkpoint()) {
+        world.log('保存失败 · 请检查浏览器存储空间后重试', 'warn', true);
+        publish();
+        return;
+      }
       canSave = false;
+      history.replaceState(null, '', saveBlocked ? '#maps' : '#home');
+      location.reload();
+      return;
+    case 'reset':
       try {
-        for (const key of saveKeys) localStorage.removeItem(key);
-      } catch {}
+        sessionStorage.setItem('everfront.restart', mapSim.mapId);
+      } catch {
+        world.log('无法重开 · 请检查浏览器存储权限', 'warn', true);
+        publish();
+        return;
+      }
+      canSave = false;
       location.reload();
       return;
   }
@@ -509,6 +527,10 @@ async function startSandbox(canvas) {
   enableControls(canvas);
   draw(0.05);
   canSave = true;
+  if (launch.fresh && !checkpoint()) {
+    canSave = false;
+    throw Error('新进度无法保存，原存档已保留。请检查浏览器存储空间。');
+  }
   window.addEventListener('pagehide', checkpoint);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) checkpoint();
@@ -541,7 +563,14 @@ async function startSandbox(canvas) {
       },
       structure(id) {
         const g = structures.get(id) || fieldRigs.get(id)?.root;
-        return { height: g?.scale.y, visible: g?.visible, ruin: ruins.get(id)?.d };
+        const site = world.s.sites.find(p => p.id === id);
+        const obstacle = site && mapSim.obstacles[site.base].find(p => p.id === id);
+        const point = g?.getWorldPosition(new V3());
+        return {
+          height: g?.scale.y, visible: g?.visible, ruin: ruins.get(id)?.d,
+          position: point && [point.x, point.z],
+          obstacle: obstacle && [obstacle.x, obstacle.z],
+        };
       },
       symbols: () =>
         hitAreas

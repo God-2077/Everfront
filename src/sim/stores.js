@@ -1,36 +1,14 @@
+import { assets } from './map.js'
+
 // Abstract resources in game points. A dispatch reservation is never a refill.
-const kits = {
-  f16: [106, 1, 12, 150],
-  f15: [124, 1.08, 16, 165],
-  f22: [118, 1.16, 14, 180],
-  f35: [115, 1.04, 14, 150],
-  a10: [128, 0.95, 10, 225],
-  mq9: [95, 0.74, 9, 0],
-  bomber: [182, 1.2, 0, 0],
-  e3: [204, 1, 0, 0],
-  kc46: [220, 0.91, 0, 0],
-  c130: [154, 0.85, 0, 0],
-  c17: [190, 1, 0, 0],
-  uh60: [98, 0.81, 0, 0],
-  uh1: [86, 0.76, 0, 0],
-  ah64: [97, 0.85, 8, 130],
-  guard: [88, 1.15, 0, 42],
-  shield: [82, 1, 24, 0],
-  battery: [0, 0, 40, 0],
-  flak: [92, 1.08, 0, 560],
-  truck: [76, 0.83, 0, 0],
-  engineer: [100, 0.8, 0, 0],
-  fueler: [90, 0.86, 0, 0],
-  ammo: [90, 0.9, 0, 0],
-  maint: [92, 0.85, 0, 0],
-}
 export function provision(u) {
-  const [tank, burn, arcs, rounds] = kits[u.role] || kits.truck
-  if (u.role === 'bomber') {
-    if (!u.maxHp) u.hp *= 2
-    u.maxHp = 200
-    u.maxBombs = 16
-    u.bombs ??= u.arcs == null ? 16 : Math.min(16, u.arcs)
+  const spec = assets[u.role]
+  const { tank, burn, maxArcs: arcs, maxRounds: rounds } = spec
+  if (spec.maxBombs) {
+    if (!u.maxHp) u.hp *= spec.hp / 100
+    u.maxHp = spec.hp
+    u.maxBombs = spec.maxBombs
+    u.bombs ??= u.arcs == null ? spec.maxBombs : Math.min(spec.maxBombs, u.arcs)
     delete u.burst
   }
   u.tank = tank
@@ -40,7 +18,7 @@ export function provision(u) {
   u.maxRounds = rounds
   u.arcs ??= arcs
   u.rounds ??= rounds
-  u.capacity = u.role === 'kc46' ? 330 : u.role === 'fueler' ? 380 : u.role === 'ammo' ? 600 : 0
+  u.capacity = spec.capacity
   u.stock ??= u.capacity
   for (const [key, max] of [
     ['fuel', tank],

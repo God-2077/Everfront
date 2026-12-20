@@ -2,12 +2,13 @@
 // leaving only the fabric windsocks and seasonal tree instances to move.
 const socks = [];
 function furnish() {
+  if (!mainLayout.detail) return;
   const detail = new THREE.Group();
   // Build extras in field coordinates. Batch them under the same transform
   // as their building so that collapse and repair also move the roof fittings.
   const fittings = new Map();
   const attach = (x, z) => {
-    const site = mapSim.layout[0].sites.find((p) => p.x === x && p.z === z);
+    const site = mainSites.find((p) => p.x === x && p.z === z);
     const pivot = structures.get(site?.id);
     if (!pivot) return detail;
     if (!fittings.has(pivot)) fittings.set(pivot, new THREE.Group());
@@ -51,13 +52,12 @@ function furnish() {
     }
   }
   for (const [x, z, h] of [
-    [-24, -32, 1.8],
-    [-24, -38, 1.8],
+    ...(officeSite ? [3, -3].map(dz => [officeSite.x, officeSite.z + dz, 1.8]) : []),
     [4, -34, 2.6],
     [30, -32.5, 1.8],
-    [-4, 32, 2],
+    ...(fireSite ? [[fireSite.x, fireSite.z, 2]] : []),
   ]) {
-    const detail = attach(x, x === -24 ? -35 : z);
+    const detail = attach(x, x === officeSite?.x ? officeSite.z : z);
     for (let j = 0; j < 2; j++) {
       box(detail, 0.72, 0.38, 0.81, 0xb2b5af, x + j - 1, h + 0.27, z + 0.55);
       cyl(detail, 0.25, 0.25, 0.07, 10, 0x454f53, x + j - 1, h + 0.48, z + 0.55);
@@ -72,7 +72,7 @@ function furnish() {
   box(detail, 3.92, 0.16, 4.1, metal, -50, 2.24, -31.4);
   box(detail, 3.6, 0.24, 0.16, yellow, -50, 2.05, -29.5);
   for (const [x, z] of BL.fuel) {
-    const detail = attach(-41, -41);
+    const detail = attach(fuelSite.x, fuelSite.z);
     cyl(detail, 1.86, 1.86, 0.18, 16, 0xb45938, x, 1.65, z);
     cyl(detail, 0.45, 0.45, 0.15, 10, metal, x, 2.2, z);
     for (let i = 0; i < 9; i++) box(detail, 0.36, 0.035, 0.1, metal, x, 0.15 + i * 0.235, z + 1.87);
@@ -153,6 +153,7 @@ function furnish() {
     pivot.add(group);
   }
   mergeStatic(detail, socks);
+  detail.position.copy(BASE.group.position);
   scene.add(detail);
   const original = TERRAIN.buildVeg.bind(TERRAIN);
   TERRAIN.buildVeg = (season) => {
@@ -175,11 +176,11 @@ function addForest(season) {
     n = 0;
   const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
   for (let i = 0; i < 7000 && n < grove.count; i++) {
-    const x = random() * 285 - 142,
-      z = random() * 227 - 118;
+    const x = mainField.x + random() * 285 - 142,
+      z = mainField.z + random() * 227 - 118;
     if (
       vegBlocked(x, z) ||
-      (insideFence(x, z) && (random() > 0.15 || (z > 0 && z < 54))) ||
+      (insideFence(x, z) && (random() > 0.15 || (z > mainField.z && z < mainField.z + 54))) ||
       vnoise(x / 13, z / 13, 92) < 0.49
     )
       continue;
@@ -315,13 +316,10 @@ const routeSegments = mapSim.roads.flatMap((r) =>
 );
 function regionalRoadOrField(x, z) {
   if (inLake(x, z)) return true;
-  // Keep the unloading lane, container stacks and the southern bypass clear.
-  if (x > 31 && x < 70 && z > 33 && z < 52) return true;
-  if (x > -80 && x < -16 && z > 40 && z < 72) return true;
-  if (x > -146 && x < 226 && z < 135 && z > -254 && (Math.abs(x) > 74 || z < -58 || z > 58)) return true;
-  for (let i = 1; i < mapSim.fields.length; i++) {
+  for (let i = 0; i < mapSim.fields.length; i++) {
     const b = mapSim.fields[i];
-    if (x > b.x - 56 && x < b.x + 85 && Math.abs(z - b.z) < 51) return true;
+    const [west, east, north, south] = mapSim.layout[i].perimeter;
+    if (x > b.x + west - 2 && x < b.x + east + 2 && z > b.z + north - 2 && z < b.z + south + 2) return true;
   }
   for (const { p, dx, dz, inv, x0, x1, z0, z1 } of routeSegments) {
     if (x < x0 || x > x1 || z < z0 || z > z1) continue;
@@ -333,7 +331,7 @@ function regionalRoadOrField(x, z) {
 const doorsBySite = new Map();
 // Break each run before a road crossing, including the return lane.
 function perimeter(g, b, i) {
-  const [x0, x1, z0, z1] = i ? [-56, 85, -42, 53] : [-145, 224, -252, 140];
+  const [x0, x1, z0, z1] = mapSim.layout[i].perimeter;
   for (const [x, z, X, Z] of [
     [x0, z0, x1, z0],
     [x1, z0, x1, z1],
@@ -385,7 +383,18 @@ function buildYard(g, b, L, lamp) {
     dashed(g, x1, z1, x2, z2, 0.09, 0xe3d8b4, 0.073, 1.3, 2.2);
   };
   road(x - 9, z - 30, x - 9, z + 32);
-  if (L.yard < 100) {
+  if (L.paving.length || L.drives.length) {
+    for (const [x0, z0, x1, z1] of L.paving)
+      slab(g, b.x + x0, z + z0, b.x + x1, z + z1, 0.044, 0x80847c);
+    for (const [x0, z0, x1, z1] of L.drives)
+      road(b.x + x0, z + z0, b.x + x1, z + z1);
+    for (const { x, z } of L.decor) {
+      for (let j = -1; j <= 1; j++)
+        for (const row of [-1, 1])
+          box(g, 3.4, 1.4, 1.7, [0x52717b, 0xb66e47, 0xaba26e][j + 1], x + j * 3.7, 0.74, z + row);
+    }
+    textDecal(g, b.code, 6, 3, L.apron.x + 4, 0.06, L.apron.z + 5, 0);
+  } else if (!L.detail) {
     road(b.x - 20, z + 30, x - 9, z + 30);
     slab(g, b.x + 14, z + 36, b.x + 46, z + 47, 0.031, 0x777c70);
     road(b.x + 47, z + 30, b.x + 47, z + 40);
@@ -395,32 +404,34 @@ function buildYard(g, b, L, lamp) {
       deckLine(g, b.x + 3, z + 36 + k * 2, b.x + 15, z + 36 + k * 2, 0.12, 0xebe6c1, 0.08);
   } else {
     road(b.x + 130, z + 30, x - 9, z + 30);
-    slab(g, -85, 41, -17, 65, 0.028, 0x777c70);
-    road(-85, 41, -85, 68);
-    for (const lane of [49, 57]) road(-85, lane, -17, lane);
-  }
-  if (!b.x) {
-    slab(g, 166, -33, 215, 34, 0.023, 0x85867d);
-    slab(g, 139, 44, 207, 72, 0.028, 0x686e68);
-    road(192, -33, 192, 39);
-    road(130, 39, 211, 39);
-    road(211, -187, 211, 102);
-    road(130, -187, 211, -187);
-    road(130, 94, 211, 94);
-    road(-130, -247, 135, -247);
-    road(-130, -247, -130, -175);
-    road(135, -247, 135, -175);
-    for (const dz of [-17, 7, 30]) road(192, dz, 204, dz);
-    for (const dz of [53.5, 62.5]) road(130, dz, 211, dz);
-    slab(g, 132, -77, 206, -40, 0.021, 0x8e9186);
-    road(130, -44, 211, -44);
+    const yard = new THREE.Group();
+    yard.position.set(b.x, 0, b.z);
+    g.add(yard);
+    const localRoad = (x0, z0, x1, z1) => road(x0 + b.x, z0 + b.z, x1 + b.x, z1 + b.z);
+    slab(yard, -85, 41, -17, 65, 0.028, 0x777c70);
+    localRoad(-85, 41, -85, 68);
+    for (const lane of [49, 57]) localRoad(-85, lane, -17, lane);
+    slab(yard, 166, -33, 215, 34, 0.023, 0x85867d);
+    slab(yard, 139, 44, 207, 72, 0.028, 0x686e68);
+    localRoad(192, -33, 192, 39);
+    localRoad(130, 39, 211, 39);
+    localRoad(211, -187, 211, 102);
+    localRoad(130, -187, 211, -187);
+    localRoad(130, 94, 211, 94);
+    localRoad(-130, -247, 135, -247);
+    localRoad(-130, -247, -130, -175);
+    localRoad(135, -247, 135, -175);
+    for (const dz of [-17, 7, 30]) localRoad(192, dz, 204, dz);
+    for (const dz of [53.5, 62.5]) localRoad(130, dz, 211, dz);
+    slab(yard, 132, -77, 206, -40, 0.021, 0x8e9186);
+    localRoad(130, -44, 211, -44);
     for (let j = 0; j < 10; j++) {
-      box(g, 3.6, 1.35, 1.7, [0x586c76, 0x97503c, 0xb2a070][j % 3], 148 + j * 5, 0.7, -72);
-      lamp(147 + j * 5, -67);
+      box(yard, 3.6, 1.35, 1.7, [0x586c76, 0x97503c, 0xb2a070][j % 3], 148 + j * 5, 0.7, -72);
+      lamp(b.x + 147 + j * 5, b.z - 67);
     }
-    textDecal(g, 'LIFT', 10, 3, 167, 0.08, -50, 0);
-    textDecal(g, '07N', 5, 3, -113, 0.08, -235, 0);
-    for (const dz of [-240, -235]) for (const x of [80, 86, 92]) box(g, 4, 1.4, 1.8, 0x807552, x, 0.73, dz);
+    textDecal(yard, 'LIFT', 10, 3, 167, 0.08, -50, 0);
+    textDecal(yard, '07N', 5, 3, -113, 0.08, -235, 0);
+    for (const dz of [-240, -235]) for (const x of [80, 86, 92]) box(yard, 4, 1.4, 1.8, 0x807552, x, 0.73, dz);
   }
   for (const q of L.pads.slice(L.posts)) {
     for (const sign of [-1, 1])
@@ -476,44 +487,38 @@ function buildRegion() {
     const x = b.x;
     perimeter(g, b, i);
     const link = (x1, z1, x2, z2) => {
+      if (x1 === x2 && z1 === z2) return;
       deckLine(g, x + x1, b.z + z1, x + x2, b.z + z2, 4.6, 0x55595b, 0.042);
       deckLine(g, x + x1, b.z + z1, x + x2, b.z + z2, 0.09, 0xe7b94b, 0.051);
     };
-    if (i) {
-      link(44, -3, 44, 14);
-      link(44, 14, 36, 14);
-    } else {
-      link(78, -86, 78, 55);
-      const east = mapSim.eastTaxi;
-      link(east, -216, east, 103);
-      for (const dz of [-216, -148, 103]) link(78, dz, east, dz);
-      link(78, 55, east, 55);
-      link(63, 37, 78, 37);
-      link(64, -2, 78, -2);
-      link(69, -86, 78, -86);
-      for (const stand of L.stands.filter((p) => !p.heli && !p.s)) link(stand.x, stand.z, stand.x, -2);
+    const ax = L.apron.x - x, az = L.apron.z - b.z, hubLink = L.apron.link - x;
+    const junction = L.junction - b.z;
+    const connectors = new Map();
+    for (const strip of L.strips) {
+      const sx = strip.connector - x, lane = strip.lane - b.z;
+      if (!connectors.has(sx)) connectors.set(sx, [junction]);
+      connectors.get(sx).push(lane);
+      link(strip.x + strip.w - x - (L.detail ? 0 : 2), lane, sx, lane);
     }
-    const ax = i ? 36 : 63,
-      az = i ? 14 : 37;
+    for (const [sx, lanes] of connectors) {
+      link(sx, Math.min(...lanes), sx, Math.max(...lanes));
+      if (sx !== hubLink) link(hubLink, junction, sx, junction);
+    }
+    link(ax, az, hubLink, az);
+    for (const stand of L.stands.filter(p => !p.heli && L.strips[p.s].paired))
+      link(stand.x - x, stand.z - b.z, stand.x - x, L.strips[stand.s].lane - b.z);
     slab(g, x + ax - 4, b.z + az - 4, x + ax + 8, b.z + az + 9, 0.04, 0x858681);
     textDecal(g, 'C', 2, 2, x + ax, 0.054, b.z + az, 0);
 
     for (const [index, r] of L.strips.entries()) {
-      if (!i && index < 2) continue;
-      const { z, w, lane } = r,
-        sign = i ? b.z - 23 : [-106, -169, 82, -237][index - 2];
+      if (L.detail && r.paired) continue;
+      const { x, z, w, lane } = r,
+        sign = Math.min(lane - 20, ...L.stands.filter(p => p.s === index).map(p => p.z - 13));
       const north = sign - 9,
-        south = i ? b.z + 28 : z + 9;
+        south = L.detail ? z + 9 : z + 22;
       slab(g, x - w - 3, north, x + w + 3, south, 0.01, 0x868c6c);
       slab(g, x - w - 2, sign - 5, x + w + 2, lane + 1.6, 0.033, 0x99998c);
-      const names = i
-        ? ['09', '27']
-        : [
-            ['09N', '27N'],
-            ['08N', '26N'],
-            ['08S', '26S'],
-            ['07N', '25N'],
-          ][index - 2];
+      const names = r.marking;
       buildRunway(g, { x0: x - w, x1: x + w, z, w: 4.4, td: x - w + 8 }, [names], lines, [], 1);
       for (const dx of [-w, -w * 0.5, 0, w * 0.5, w - 2]) {
         slab(g, x + dx - 1.6, lane, x + dx + 1.6, z - 2, 0.034, 0x555658);
@@ -541,16 +546,21 @@ function buildRegion() {
       deckLine(g, x - w + 2, sign + 7, x + w - 2, sign + 7, 0.075, 0xe5be67, 0.052);
       for (const sx of [-1, 1])
         for (let j = 0; j < 18; j++) {
-          const x = b.x + sx * (w + 3);
+          const x = r.x + sx * (w + 3);
           box(g, 0.09, 0.96, 0.09, j % 2 ? b.accent : 0x646960, x, 0.48, north + (j * (south - north)) / 17);
         }
     }
     buildYard(g, b, L, lamp);
+    for (const light of L.skyLights) {
+      const sl = buildSkyLight(g, light.x, light.z);
+      BASE.skyLights.push(sl);
+      dynamic.push(sl.holder);
+    }
     for (const site of L.sites) {
-      const { x, z, kind } = site;
+      const { x, z } = site, kind = mapSim.assets[site.type].model;
       const firstPiece = g.children.length;
-      if (!i && kind === 'hangar' && z > -30 && z < 0) {
-        const old = PARKING.hangars.find((p) => p.x === x);
+      if (structures.has(site.id)) {
+        const old = PARKING.hangars.find(p => p.id === site.id);
         if (old) doorsBySite.set(site.id, old.panels);
         continue;
       }
@@ -560,17 +570,10 @@ function buildRegion() {
         scene.add(rig.root);
         fieldRigs.set(site.id, rig);
       } else if (kind === 'radar') {
-        const dish = i ? buildRadar(g, x, z) : BASE.radars[0];
+        const dish = buildRadar(g, x, z);
         fieldDishes.set(site.id, dish);
-        if (i) {
-          dynamic.push(dish);
-          isolateStructure(g, dynamic, site, firstPiece);
-          for (const sign of [-1, 1]) {
-            const sl = buildSkyLight(g, b.x + sign * 39, b.z + sign * 17);
-            BASE.skyLights.push(sl);
-            dynamic.push(sl.holder);
-          }
-        }
+        dynamic.push(dish);
+        isolateStructure(g, dynamic, site, firstPiece);
       } else if (kind === 'fuel') {
         for (const dx of [-2.55, 2.55]) {
           cyl(g, 2.15, 2.15, 3.2, 20, 0xd9dad1, x + dx, 1.65, z);
@@ -592,6 +595,8 @@ function buildRegion() {
           for (let k = 0; k < 3; k++) box(g, 0.72, 0.55, 0.8, 0xb09860, x + dx + k * 0.85 - 1, 0.34, z + 4.1);
         }
         box(g, 9.7, 0.17, 1.8, 0xb29552, x, 2.42, z + 4);
+      } else if (kind === 'shelter') {
+        dynamic.push(...buildShelter(g, { x, z, w: 4.4, d: 5.6 }, BASE.winMat));
       } else if (kind === 'hangar' || kind === 'shop') {
         const h = { x, z, w: 10, d: 7, size: 'medium' };
         dynamic.push(...buildHangar(g, h, BASE.winMat));
@@ -622,7 +627,8 @@ function buildRegion() {
       }
       if (g.children.length > firstPiece && kind !== 'radar') isolateStructure(g, dynamic, site, firstPiece);
     }
-    if (i) {
+    if (L.paving.length || L.drives.length) continue;
+    if (!L.detail) {
       slab(g, x - 27, b.z + 12, x + 13, b.z + 25, 0.03, 0x787c70);
       slab(g, x - 21.6, b.z + 23, x - 18.4, b.z + 31, 0.033, 0x535756);
       for (const k of [-1, 1])
@@ -640,39 +646,42 @@ function buildRegion() {
       for (let j = 0; j < 3; j++) cyl(g, 1.65, 1.65, 1.9, 14, 0xe2ded1, x + 4 + j * 3.75, 0.95, b.z + 14);
       textDecal(g, b.code, 6, 3, x + 32, 0.058, b.z + 19, 0);
     } else {
-      for (const sx of [-1, 1]) deckLine(g, sx * 75, -106, sx * 75, -58, 2.3, 0x646962, 0.024);
-      deckLine(g, -75, -107, 75, -107, 2.3, 0x646962, 0.024);
-      for (const x of [-130, 130]) deckLine(g, x, -175, x, 130, 3.6, 0x565758, 0.02);
-      for (const z of [-175, -119, 68, 130]) deckLine(g, -130, z, 130, z, 3.6, 0x565758, 0.02);
+      const apron = new THREE.Group();
+      apron.position.set(b.x, 0, b.z);
+      g.add(apron);
+      for (const sx of [-1, 1]) deckLine(apron, sx * 75, -106, sx * 75, -58, 2.3, 0x646962, 0.024);
+      deckLine(apron, -75, -107, 75, -107, 2.3, 0x646962, 0.024);
+      for (const x of [-130, 130]) deckLine(apron, x, -175, x, 130, 3.6, 0x565758, 0.02);
+      for (const z of [-175, -119, 68, 130]) deckLine(apron, -130, z, 130, z, 3.6, 0x565758, 0.02);
       // Service yard lanes, storage blocks and gate lights tie the three
       // aprons to the central airfield instead of leaving isolated strips.
       for (const d of [-1, 1]) {
         const xv = 114 * d;
-        deckLine(g, xv, -175, xv, 130, 2.7, 0x666861, 0.022);
+        deckLine(apron, xv, -175, xv, 130, 2.7, 0x666861, 0.022);
         for (const z of [-148, -86, 103]) {
-          deckLine(g, d * (z === -86 ? 69 : 108), z, d * 130, z, 2.75, 0x737575, 0.033);
-          for (const dx of [116, 127]) lamp(dx * d, z - 1.7);
+          deckLine(apron, d * (z === -86 ? 69 : 108), z, d * 130, z, 2.75, 0x737575, 0.033);
+          for (const dx of [116, 127]) lamp(b.x + dx * d, b.z + z - 1.7);
         }
-        for (const z of [-34, 4, 43]) deckLine(g, d * 75, z, d * 130, z, 2.2, 0x666861, 0.022);
+        for (const z of [-34, 4, 43]) deckLine(apron, d * 75, z, d * 130, z, 2.2, 0x666861, 0.022);
         for (const j of [-1, 1]) {
           const x = d * 88 + j * 3.2;
-          cyl(g, 2.55, 2.55, 2.4, 14, 0xbfc5bf, x, 1.22, -99);
-          cyl(g, 2.58, 2.58, 0.23, 14, 0xb15c3c, x, 1.95, -99);
-          cyl(g, 0.47, 0.47, 0.22, 8, 0x556664, x, 2.52, -99);
+          cyl(apron, 2.55, 2.55, 2.4, 14, 0xbfc5bf, x, 1.22, -99);
+          cyl(apron, 2.58, 2.58, 0.23, 14, 0xb15c3c, x, 1.95, -99);
+          cyl(apron, 0.47, 0.47, 0.22, 8, 0x556664, x, 2.52, -99);
         }
         for (const z of [-53, -17, 20]) {
-          slab(g, 115 * d - 2, z - 7, 115 * d + 2, z + 7, 0.029, 0x85847b);
+          slab(apron, 115 * d - 2, z - 7, 115 * d + 2, z + 7, 0.029, 0x85847b);
           for (let j = 0; j < 6; j++)
-            box(g, 4, 1.38, 1.7, [0x9c5942, 0x4d636b, 0x84784d][j % 3], 120 * d, 0.7, z - 5 + j * 2.1);
+            box(apron, 4, 1.38, 1.7, [0x9c5942, 0x4d636b, 0x84784d][j % 3], 120 * d, 0.7, z - 5 + j * 2.1);
         }
       }
       for (const d of [-1, 1])
         for (let j = 0; j < 6; j++) {
           const x = d * (90 + (j % 2) * 13),
             z = -46 + Math.floor(j / 2) * 39;
-          slab(g, x - 5, z - 7, x + 5, z + 7, 0.015, 0x979282);
-          buildBuilding(g, x, z, 8, 10, 2.3, BASE.winMat, 0, 0x847c69);
-          for (const a of [-2, 0, 2]) box(g, 1.2, 0.22, 6, 0x465d6a, x + a, 2.6, z);
+          slab(apron, x - 5, z - 7, x + 5, z + 7, 0.015, 0x979282);
+          buildBuilding(apron, x, z, 8, 10, 2.3, BASE.winMat, 0, 0x847c69);
+          for (const a of [-2, 0, 2]) box(apron, 1.2, 0.22, 6, 0x465d6a, x + a, 2.6, z);
         }
     }
   }
@@ -753,21 +762,7 @@ function updateTiles() {
 }
 // Visible landmarks make long flights and different corners of the map legible.
 // Each lake uses a single shoreline for tree rejection and all three colour bands.
-const lakes = [
-  [-346, -309, 96, 41],
-  [-498, -269, 43, 31],
-  [-145, 208, 58, 32],
-  [317, -58, 51, 21],
-  [465, 308, 79, 39],
-  [-466, 327, 65, 30],
-];
-const ridges = [
-  [337, -298, 138, 46],
-  [498, -212, 66, 38],
-  [-521, 57, 61, 95],
-  [523, 99, 38, 90],
-  [-50, -367, 137, 22],
-];
+const { lakes, ridges } = mapSim.terrain;
 function shore(k, a) {
   return 0.84 + Math.sin(a * 3 + k) * 0.09 + Math.sin(a * 7 + k) * 0.055 + Math.cos(a * 11) * 0.045;
 }
@@ -831,14 +826,7 @@ function addLandmarks(g) {
       m.rotation.z = (random() - 0.5) * 0.3;
       m.scale.x = 1.6;
     }
-  // Terraced plots around the southern branch.
-  for (const [x, z] of [
-    [172, 198],
-    [321, 136],
-    [24, 328],
-    [348, 337],
-    [-289, 167],
-  ]) {
+  for (const [x, z] of mapSim.terrain.plots ?? []) {
     for (let j = 0; j < 6; j++) {
       const xx = x + (j % 3) * 15,
         zz = z + Math.floor(j / 3) * 24;

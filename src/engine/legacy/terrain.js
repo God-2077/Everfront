@@ -13,23 +13,16 @@ function vnoise(x, z, seed) {
 }
 /* the air defence, tanks and light towers: no tree grows through them (filled from BASE in buildVeg) */
 const VEG_KEEP = [];
-/* areas kept free of vegetation: runway strip, taxiway, apron, buildings, roads (rectangles [x0, z0, x1, z1]) */
-function vegBlocked(x, z) { if (regionalRoadOrField(x,z)) return true;
-  const R = BASE_LAYOUT.rwy;
-  if (x > R.x0 - 40 && x < R.x1 + 12 && (Math.abs(z - R.z) < 9 || Math.abs(z - BASE_LAYOUT.rwy2.z) < 9)) return true;   // runway strips + approach lights (both, whatever the mode)
-  if (x > -76 && x < 76 && z > -32 && z < 2) return true;                               // taxiway, apron, remote stands
-  if (x > -54 && x < 46 && z > -54 && z < -30) return true;                             // hangars, tower, buildings
-  if (x > 4 && x < 36 && z > 26 && z < 50) return true;                                  // heliport
-  if (x > -13 && x < 5 && z > 24 && z < 38) return true;                                 // fire station
-  if (roadDist(x, z) < BL.ROAD_W / 2 + 1.2) return true;                                 // roads
-  for (const [kx, kz] of VEG_KEEP) if (Math.abs(x - kx) < 2.6 && Math.abs(z - kz) < 2.6) return true;   // guns, tanks, launchers, lights
-  const gp = BASE_LAYOUT.gatePos, go = BASE_LAYOUT.gateOut;
-  if (gp) { const dx = x - gp.x, dz = z - gp.z, along = dx * go.x + dz * go.z, side = Math.abs(dx * go.z - dz * go.x); if (along > -6 && side < 4) return true; }
+/* Airport perimeters, field access roads and movable fixtures share world coordinates. */
+function vegBlocked(x, z) {
+  if (regionalRoadOrField(x, z)) return true;
+  for (const [kx, kz] of VEG_KEEP) if (Math.abs(x - kx) < 2.6 && Math.abs(z - kz) < 2.6) return true;
   return false;
 }
 /* inside the fence polygon (vegetation is sparse there: a few trees between the buildings) */
 function insideFence(x, z) {
-  const P = BASE_LAYOUT.fence; let c = false;
+  x -= mainField.x; z -= mainField.z;
+  const P = BASE_LAYOUT.fence ?? []; let c = false;
   for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
     const [xi, zi] = P[i], [xj, zj] = P[j];
     if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c;
@@ -129,7 +122,7 @@ const TERRAIN = {
       const inst = new THREE.InstancedMesh(K.geo, VEG_MAT, K.n);
       let n = 0, tries = 0;
       while (n < K.n && tries++ < K.n * 30) {
-        const r = 12 + Math.pow(rnd(), 0.8) * 230, a = rnd() * TAU, x = Math.cos(a) * r, z = Math.sin(a) * r;
+        const r = 12 + Math.pow(rnd(), 0.8) * 230, a = rnd() * TAU, x = mainField.x + Math.cos(a) * r, z = mainField.z + Math.sin(a) * r;
         if (vegBlocked(x, z)) continue;
         if (insideFence(x, z) && rnd() > 0.2) continue;                                     // the base itself is mostly open ground
         if (K.clump && vnoise(x / 24, z / 24, 5 + K.n) < K.clump && rnd() > 0.08) continue;   // forests in clumps

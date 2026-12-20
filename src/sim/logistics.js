@@ -122,7 +122,7 @@ export class Logistics extends Airlift {
       return length + cost + (i === base ? 0 : 45)
     })
     const shortest = Math.min(...available)
-    return Number.isFinite(shortest) ? available.indexOf(shortest) + fields.length : fields[base].entry
+    return Number.isFinite(shortest) ? fields[available.indexOf(shortest)].entry : fields[base].entry
   }
   eta(base, kind) {
     const b = fields[base],
@@ -291,7 +291,7 @@ export class Logistics extends Airlift {
           if (auto && !heli && ticket?.role !== 'e3' && s.bases[base].threat) role = ['f35', 'f15'][i % 2]
         } else if (
           rescue ||
-          (i === 0 && (!ground.some((g) => g.role === 'engineer') || s.health[base + 8] === 0))
+          (i === 0 && (!ground.some((g) => g.role === 'engineer') || s.health[fields[base].access] === 0))
         ) {
           role = 'engineer'
         } else {
@@ -558,7 +558,7 @@ export class Logistics extends Airlift {
         const field = fields[t.base]
         // Service northern buildings from behind the hangars. The old
         // approach cut between a parked aircraft and the western guard post.
-        const x = field.x - (t.base ? 51 : 79)
+        const x = field.x + layout[t.base].repairX
         const north = t.base && t.z < field.z - 8
         const z = t.z + (t.kind === 'strip' ? 4.6 : north ? -7 : 7)
         if (t.z < field.z + 7) path.push([x, crew.z, 0, 6], [x, z, 0, 6])

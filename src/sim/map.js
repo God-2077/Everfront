@@ -1,96 +1,20 @@
-// Coordinates and times are fictional game units. Shared by routing, scenery and the map.
-export const eastTaxi = 128.5
+import { content } from '../content/active.js'
+
+export const { fields, layout, nodes, zones, itineraries, terrain, types: assets, X, Z, deployment } = content
+export const mapId = content.id
+export const mapRevision = content.revision
+export const eastTaxi = Math.max(...layout[0].strips.map((r) => r.connector))
 export const outerLane = 4.8
 export const groundPace = { road: 12, cross: 7, visitor: 11 }
-export const X = 18000,
-  Z = 12600
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
 export const dist = (a, b) => Math.sqrt((a.x - b.x) ** 2 + (a.z - b.z) ** 2)
 export const point = (x, z, y = 0) => ({ x, z, y })
-export const fields = [
-  { name: '松岭', code: '01', x: 0, z: 0, accent: 0xf2bc4f, gate: point(-130, 68), entry: 5 },
-  { name: '霜湖', code: '02', x: -9990, z: -6870, accent: 0x85cfe4, gate: point(-10010, -6840), entry: 6 },
-  { name: '赤峡', code: '03', x: 10100, z: -6680, accent: 0xe89765, gate: point(10080, -6650), entry: 7 },
-  { name: '南川', code: '04', x: 9890, z: 6840, accent: 0x9ad393, gate: point(9870, 6870), entry: 8 },
-  { name: '云岬', code: '05', x: -10030, z: 6750, accent: 0xc1aedb, gate: point(-10050, 6780), entry: 9 },
-]
-export const nodes = [
-  ...fields.map((b) => b.gate),
-  point(-43, Z),
-  point(-X, -5910),
-  point(X, -5870),
-  point(10100, Z),
-  point(-X, 7040),
-]
-// Four spokes, a perimeter circuit, and five external roads. The same intermediate
-// bends drive traffic and render the ribbon. Never route through a runway.
-export const roads = [
-  [
-    0,
-    1,
-    [-130, 145],
-    [-330, 145],
-    [-760, -309],
-    [-2730, -1970],
-    [-4800, -2450],
-    [-7010, -4660],
-    [-8600, -5400],
-    [-9500, -6840],
-  ],
-  [0, 2, [-130, 145], [264, 145], [1020, -635], [3180, -1300], [4590, -2710], [7510, -3950], [9250, -6650]],
-  [0, 3, [-130, 240], [336, 619], [2230, 2220], [4420, 2800], [6640, 5120], [8550, 5670], [9370, 6870]],
-  [0, 4, [-130, 385], [-915, 1257], [-3910, 2250], [-5720, 4240], [-8430, 5220], [-9660, 6780]],
-  [
-    1,
-    2,
-    [-9350, -6840],
-    [-8410, -5900],
-    [-5730, -4970],
-    [-2260, -5460],
-    [880, -7080],
-    [3310, -7190],
-    [5790, -4920],
-    [8940, -5960],
-    [9630, -6650],
-  ],
-  [
-    2,
-    3,
-    [10080, -5840],
-    [8050, -2920],
-    [8580, -620],
-    [7530, 2140],
-    [9510, 4390],
-    [10440, 5800],
-    [10440, 6870],
-  ],
-  [
-    3,
-    4,
-    [9510, 6870],
-    [7060, 7740],
-    [3190, 6540],
-    [620, 7370],
-    [-2020, 7370],
-    [-4120, 6250],
-    [-6730, 7180],
-    [-9600, 6780],
-  ],
-  [4, 1, [-10050, 5880], [-8910, 4160], [-10350, 1800], [-8470, -870], [-8740, -3180], [-10010, -5560]],
-  [0, 5, [-130, 1700], [-1100, 3500], [-660, 5140], [-43, 5840]],
-  [1, 6, [-10580, -6840], [-11510, -5910]],
-  [2, 7, [10780, -6650], [11560, -5870]],
-  [3, 8, [9900, 6900], [9900, 7560], [10100, 7760]],
-  [4, 9, [-10870, 6780], [-11130, 7040]],
-].map(([a, b, ...via], i) => {
-  const pts = [nodes[a], ...via.map(([x, z]) => point(x, z))]
-  if (b >= fields.length) pts.push(point(clamp(nodes[b].x, -12000, 12000), clamp(nodes[b].z, -8400, 8400)))
-  pts.push(nodes[b])
+export const roads = content.links.map(({ a, b, pts }, i) => {
   let length = 0
   const lengths = pts.slice(1).map((p, j) => (length += dist(p, pts[j])))
   const name = b < fields.length ? fields[a].name + '–' + fields[b].name : fields[a].name + '外线'
   const road = { a, b, pts, length, lengths, id: 'r' + i, i, name }
-  road.innerLength = b >= fields.length ? lengths.at(-2) : length
+  road.innerLength = b >= fields.length ? (lengths.at(-2) ?? length) : length
   road.center = onRoad(road, road.innerLength / 2)
   return road
 })
@@ -198,88 +122,6 @@ export function route(from, to, health) {
   }
   return { length: costs[to], road: first[to] }
 }
-// A patrol is a tour through several distinct waypoints. The last leg
-// joins the return queue. Paths are reversible and have several variants.
-export const zones = [
-  [-2360, -1420],
-  [-6540, -3020],
-  [-2710, -5170],
-  [1180, -6720],
-  [5490, -4210],
-  [8010, -2020],
-  [1880, -1820],
-  [5390, 620],
-  [7250, 4060],
-  [3080, 5170],
-  [440, 2630],
-  [-3410, 5400],
-  [-6650, 3920],
-  [-5020, 740],
-  [-9270, -160],
-  [-10850, -4090],
-  [-6960, -7440],
-  [7310, -7010],
-  [10940, -4350],
-  [10630, 950],
-  [10960, 4610],
-  [6610, 7510],
-  [-7650, 7280],
-  [-11080, 3780],
-  [-14800, -5250],
-  [-16320, -10120],
-  [-11080, -11540],
-  [-5470, -10200],
-  [5360, -10930],
-  [11950, -11480],
-  [16560, -9810],
-  [15150, -4110],
-  [15480, 4100],
-  [16440, 9360],
-  [11180, 11470],
-  [5190, 10560],
-  [-5500, 10950],
-  [-11640, 11500],
-  [-16100, 9440],
-  [-15000, 4260],
-].map(([x, z], i) => ({ ...point(x, z), name: 'P' + String(i + 1).padStart(2, '0') }))
-export const itineraries = [
-  [
-    [0, 1, 2, 6],
-    [6, 4, 5, 7],
-    [10, 9, 8, 7],
-    [13, 12, 11, 10],
-    [0, 2, 3, 6],
-    [7, 8, 9, 10],
-  ],
-  [
-    [24, 25, 26, 27],
-    [26, 25, 24, 14],
-    [1, 0, 2, 16],
-    [16, 3, 2, 1],
-    [15, 14, 1, 16],
-  ],
-  [
-    [28, 29, 30, 31],
-    [19, 31, 30, 29],
-    [18, 19, 7, 5],
-    [17, 3, 6, 4],
-    [5, 7, 19, 18],
-  ],
-  [
-    [32, 33, 34, 35],
-    [34, 33, 32, 19],
-    [21, 9, 10, 8],
-    [8, 7, 19, 20],
-    [20, 8, 9, 21],
-  ],
-  [
-    [36, 37, 38, 39],
-    [14, 39, 38, 37],
-    [22, 11, 10, 12],
-    [23, 12, 11, 22],
-    [12, 13, 14, 23],
-  ],
-]
 export const levels = [
   { name: '常态', groups: 1, size: 2, ready: 1, interval: 25, rotation: 340, ground: '轮值' },
   { name: '戒备', groups: 2, size: 2, ready: 2, interval: 16, rotation: 310, ground: '整备' },
@@ -291,151 +133,12 @@ export const levels = [
 export const labels = {
   air: '空中',
   ground: '地面',
-  shield: '防空车',
-  engineer: '工程作业车',
-  truck: '运输车',
-  guard: '守备坦克',
-  flak: '自行高射炮车',
-  fueler: '加油车',
-  ammo: '弹药车',
-  maint: '机务车',
+  ...Object.fromEntries(
+    Object.entries(assets)
+      .filter(([, a]) => a.type === 'ground')
+      .map(([id, a]) => [id, a.name]),
+  ),
 }
-// Keep both weapons distributed around the perimeter and in the reserve.
-const mainGuns = new Set([0, 2, 5, 7, 9, 11, 15, 17, 18, 20])
 export function defensePostRole(base, slot) {
-  const gun = base === 0 ? mainGuns.has(slot) : slot === 1 || slot === 2
-  return gun ? 'flak' : 'shield'
+  return layout[base].pads[slot].post
 }
-export function sector(i) {
-  const b = fields[i],
-    main = i === 0
-  const strips = main
-    ? [
-        { x: 0, z: 8, w: 64, lane: -2 },
-        { x: 0, z: 22, w: 61, lane: -2 },
-        { x: 0, z: -77, w: 69, lane: -86 },
-        { x: 0, z: -138, w: 108, lane: -148 },
-        { x: 0, z: 113, w: 108, lane: 103 },
-        { x: 0, z: -206, w: 122, lane: -216 },
-      ]
-    : [{ x: b.x, z: b.z + 6, w: 46, lane: b.z - 3 }]
-  const stands = [],
-    pads = [],
-    sites = []
-  const add = (x, z, s = 0, heli = false) => stands.push({ ...point(b.x + x, b.z + z), s, heli })
-  const site = (name, x, z, kind = 'service', strip = -1) =>
-    sites.push({
-      ...point(b.x + x, b.z + z),
-      name,
-      kind,
-      strip,
-      id: 'b' + i + '-' + sites.length,
-      base: i,
-      hp: 100,
-    })
-  if (main) {
-    for (let n = 0; n < 7; n++) add(-37 + n * 4.6, -9)
-    for (const x of [4, 13, 26, 35]) add(x, -9.5)
-    for (const x of [-63, -54, 49, 58]) add(x, -9)
-    for (let j = 0; j < 12; j++) add(-38.5 + j * 7, -93, 2)
-    for (const k of [3, 4]) for (let j = 0; j < 18; j++) add(-85 + j * 10, k === 3 ? -156 : 95, k)
-    for (const z of [32, 38, 44]) for (const x of [11, 17, 23, 29]) add(x, z, 0, true)
-    // Separate heavy transport apron with wide stands and a rear maintenance aisle.
-    for (let j = 0; j < 16; j++) add(-105 + j * 14, -225, 5)
-    for (let j = 0; j < 8; j++) add(147 + j * 9, -58, 5, true)
-    for (let j = 0; j < 7; j++) site('北翼维修库 ' + (j + 1), -101 + j * 16, -237, 'hangar')
-    site('北翼调度塔', 14, -237, 'tower')
-    site('航材仓库', 42, -237, 'depot')
-    site('装卸中心', 63, -237, 'depot')
-    site('北翼防空阵地', 115, -235, 'battery')
-    for (const [n, x] of [-37.5, -32, -26.5, -21, -15.5].entries()) site('机堡 ' + (n + 1), x, -22)
-    site('大型机库', 4.5, -23.8, 'hangar')
-    site('维修机库', 17.5, -23, 'hangar')
-    site('指挥塔', -7, -31)
-    site('勤务中心', -24, -35)
-    site('燃料站', -41, -41)
-    site('消防站', -4, 32)
-    for (const [x, z] of [
-      [-12, 35],
-      [-2, -50],
-      [48, -32],
-      // Leave the west stands' shared maintenance aisle at z = -15 clear.
-      [-66, -24],
-      [52, 15],
-      [-12, 61],
-      [30, -52],
-      [-52, 2.5],
-      [60, -32],
-      [-14, 50],
-      [-68, -111],
-      [68, -111],
-      [72, 44],
-      [-72, -35],
-    ])
-      pads.push(point(x, z))
-  } else {
-    for (let j = 0; j < 14; j++) add(-39 + j * 6, -10)
-    for (const x of [20, 27]) add(x, 19, 0, true)
-    for (const [x, z] of [
-      // Flank the buildings, clear of the rear taxi aisle at z = -16.5.
-      [-42, -24],
-      [42, -24],
-      [-40, 20],
-      [39, 20],
-    ])
-      pads.push(point(b.x + x, b.z + z))
-  }
-  if (main) {
-    for (const [x, z] of [
-      [-136, -238],
-      [133, -230],
-      [213, -82],
-      [204, 101],
-    ])
-      pads.push(point(x, z))
-    for (const z of [-165, 94]) for (const x of [-118, 118]) pads.push(point(x, z))
-    for (const [label, z0] of [
-      ['北港', -169],
-      ['南港', 82],
-    ]) {
-      for (let n = 0; n < 10; n++) site(label + '机库 ' + (n + 1), -81 + n * 18, z0, 'hangar')
-      site(label + '塔台', 97, z0, 'tower')
-      site(label + '仓库', -97, z0, 'depot')
-    }
-  }
-  const posts = pads.length
-  for (let j = 0; j < (main ? 27 : 10); j++)
-    pads.push(
-      point(
-        b.x + (main ? -80 + (j % 9) * 7.4 : (j >= 5 ? 18 : -15) + (j % 5) * 5.8),
-        b.z + (main ? 45 + Math.floor(j / 9) * 8 : j >= 5 ? 43 : 21),
-      ),
-    )
-  if (main) {
-    for (let j = 0; j < 24; j++) pads.push(point(145 + (j % 8) * 8, 49 + Math.floor(j / 8) * 9))
-    site('东区维修厂', 201, -24, 'shop')
-    site('东区油库', 201, 0, 'fuel')
-    site('东区弹药库', 201, 23, 'store')
-  }
-  const annex = main ? -106 : -23
-  for (const [n, x] of (main ? [-35, -21, -7, 7, 21, 35] : [-21, -7, 7]).entries())
-    site((main ? '北区机库 ' : '机库 ') + (n + 1), x, annex, 'hangar')
-  site(main ? '北区塔台' : '指挥塔', main ? 51 : 25, annex, 'tower')
-  site('物资仓库', main ? -52 : -34, annex, 'depot')
-  site('动力站', main ? 61 : 34, annex, 'power')
-  strips.forEach((s, k) =>
-    site(['09L', '09R', '09N', '08N', '08S', '07N'][k] + ' 跑道', 0, s.z - b.z, 'strip', k),
-  )
-  site('雷达站', main ? 16 : 49, main ? -36 : -32, 'radar')
-  site('防空阵地', main ? 85 : -32, main ? 16 : 21, 'battery')
-  const yard = main ? 155 : 69
-  site('车辆维修厂', yard, -24, 'shop')
-  site('储油站', yard, 0, 'fuel')
-  site('弹药库', yard, 23, 'store')
-  const bays = Array.from({ length: main ? 9 : 3 }, (_, j) =>
-    point(b.x + yard - 12 - Math.floor(j / 3) * 5, b.z - 13 + (j % 3) * 11),
-  )
-  if (main) for (let j = 0; j < 6; j++) bays.push(point(189 - Math.floor(j / 3) * 5, -13 + (j % 3) * 11))
-  return { strips, stands, pads, sites, posts, bays, yard }
-}
-export const layout = fields.map((_, i) => sector(i))

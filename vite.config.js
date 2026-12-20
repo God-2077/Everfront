@@ -22,6 +22,7 @@ const game = ['landscape','structures', 'world', 'fleet', 'dispatch', 'observer'
 
 export default defineConfig({
   base: './',
+  resolve: { alias: { '../content/active.js': resolve('src/content/browser.js') } },
   plugins: [
     {
       name: 'everfront-airfield',
@@ -55,6 +56,8 @@ export default defineConfig({
           return [
             'import THREE from "virtual:renderer";',
             'import * as mapSim from "/src/sim/region.js";',
+            'import { launch } from "/src/content/browser.js";',
+            'import { saveKey, saveGraphics } from "/src/session.ts";',
             ...legacy.map((file) => read('src/engine/legacy/' + file)),
             ...game.map((file) => read('src/engine/' + file)),
           ].join('\n;\n')
@@ -66,6 +69,7 @@ export default defineConfig({
     chunkSizeWarningLimit: 1800,
     rollupOptions: {
       output: {
+        onlyExplicitManualChunks: true,
         manualChunks(id) {
           if (id === '\0virtual:renderer') return 'three-r187'
           if (id === '\0virtual:airfield') return 'airfield'

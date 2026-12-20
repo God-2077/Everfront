@@ -1,18 +1,11 @@
-import { clamp, dist, X, Z } from './map.js'
+import { assets, clamp, dist, X, Z } from './map.js'
 import { fly, turn, circle, angle } from './motion.js'
 
 // Contact points in unscaled model space (+X nose, +Y up).
 export const boom = { x: -2.32, y: 0.24, len: 1.45, down: 0.5 }
-const receptacles = {
-  c130: { x: 0.67, y: 0.61 },
-  c17: { x: 0.85, y: 0.88 },
-  e3: { x: 0.85, y: 0.69 },
-  mq9: { x: 0.12, y: 0.32 },
-}
 const standard = { x: 0.2, y: 0.41 }
-export const socket = (role) => receptacles[role] || standard
-export const aircraftScale = (role) =>
-  ['kc46', 'c130', 'c17', 'e3'].includes(role) ? 1.05 : role === 'mq9' ? 1.15 : 1.25
+export const socket = (role) => assets[role]?.socket ?? standard
+export const aircraftScale = (role) => assets[role]?.airframe?.scale ?? 1.25
 export function contactPoint(t, u) {
   const s = aircraftScale(t.role),
     k = aircraftScale(u.role),

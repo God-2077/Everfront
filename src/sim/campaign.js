@@ -1,4 +1,4 @@
-import { fields, dist, clamp } from './map.js'
+import { assets, fields, dist, clamp } from './map.js'
 import { releaseMember } from './formations.js'
 import { castRole } from './theater.js'
 
@@ -11,10 +11,10 @@ export const levelsOfPressure = [
   ['围攻', 7, 3, 56, 48, 9],
   ['全面进攻', 4, 2, 96, 72, 14],
 ]
-export const types = {
-  air: ['f16', 'f15', 'f35', 'f22', 'a10', 'bomber', 'e3'],
-  ground: ['guard', 'flak', 'shield', 'truck'],
-}
+const raidTypes = (kind) => Object.keys(assets)
+  .filter(id => assets[id].type === kind && assets[id].raidOrder != null)
+  .sort((a, b) => assets[a].raidOrder - assets[b].raidOrder)
+export const types = { air: raidTypes('air'), ground: raidTypes('ground') }
 export const space = (s) => {
   const slots = { air: 360, ground: 360 }
   for (const u of s.units) if (u.enemy && !u.dead && !u.gone) slots[u.kind]--
@@ -66,7 +66,7 @@ export function waves(w) {
     s.next = s.t + 6
     return
   }
-  const index = (s.front ?? 0) % 5
+  const index = (s.front ?? 0) % fields.length
   s.front = index + 1
   w.raid(
     !air ? 'ground' : !ground ? 'air' : 'mixed',

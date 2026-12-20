@@ -1,0 +1,326 @@
+.game-menu {
+  --edge: clamp(28px, 7vw, 132px);
+  position: fixed;
+  inset: 0;
+  isolation: isolate;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  padding: clamp(22px, 5vh, 64px) var(--edge);
+  background: #101c21;
+}
+.game-menu::before,
+.game-menu::after {
+  content: '';
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: -1;
+}
+.game-menu::before {
+  background: url('/airfield.jpg') 56% 50% / cover;
+}
+.game-menu::after {
+  background:
+    linear-gradient(90deg, #08151cf7, #09141cba 32%, #10161b14 78%),
+    linear-gradient(0deg, #08131ddd, transparent 28%, transparent 75%, #0a141d55);
+}
+.launch-maps::after {
+  background: #09161ce8;
+  backdrop-filter: blur(10px);
+}
+.game-menu header,
+.game-menu footer,
+.launch-eyebrow,
+.game-menu footer span {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.game-menu header,
+.game-menu footer {
+  justify-content: space-between;
+  min-height: 44px;
+  flex-shrink: 0;
+}
+.game-menu header button {
+  color: #d6dfe1;
+  height: 42px;
+  padding-inline-end: 18px;
+}
+.game-menu header button:hover,
+.game-menu footer a:hover {
+  color: var(--gold);
+}
+.launch-eyebrow {
+  font-weight: bold;
+  letter-spacing: 0.28em;
+  color: #f9f6e9;
+}
+.launch-eyebrow img {
+  width: 40px;
+}
+.game-menu h1 {
+  margin: 0 0 30px;
+  font-size: clamp(28px, 3vw, 46px);
+}
+.launch-title,
+.launch-settings {
+  margin: auto 0;
+  padding: 8vh 0;
+}
+.launch-title h1 {
+  margin: 0 0 0 -0.045em;
+  font: italic 700 clamp(44px, 7.3vw, 128px) / 1 var(--font);
+  letter-spacing: -0.02em;
+  color: #fffdf7;
+  text-shadow: 0 5px 30px #03141c66;
+}
+.launch-rule {
+  width: 78px;
+  height: 4px;
+  transform: skewX(-28deg);
+  background: linear-gradient(
+    90deg,
+    var(--gold) 68%,
+    transparent 68% 74%,
+    var(--gold) 74% 86%,
+    transparent 86% 92%,
+    var(--gold) 92%
+  );
+  margin: 22px 0 clamp(38px, 7vh, 72px) 4px;
+}
+.launch-title button {
+  width: min(100%, 300px);
+  justify-content: flex-start;
+  padding: 0 24px;
+  gap: 15px;
+  height: 58px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+}
+.launch-title button svg:last-child,
+.zone-list button svg {
+  margin-left: auto;
+}
+.launch-action {
+  background: var(--gold);
+  color: #172024;
+  border-radius: 4px;
+  font-weight: bold;
+}
+.launch-action:hover {
+  background: #ffde8a;
+}
+.launch-secondary {
+  border: 1px solid #e5f3ff42;
+  background: #111f28a8;
+  border-radius: 4px;
+  margin-top: 12px;
+}
+.launch-secondary:hover,
+.zone-actions button:not(.launch-action):hover {
+  background: #34444d;
+}
+.game-menu footer {
+  color: #c1cccf;
+  font: 600 14px var(--font);
+}
+.game-menu footer span {
+  gap: 9px;
+}
+.game-menu footer i {
+  width: 22px;
+  height: 1px;
+  background: #d8e3e696;
+}
+.game-menu .repo-link {
+  margin: 0;
+  color: inherit;
+  width: auto;
+}
+.launch-settings {
+  width: min(410px, 100%);
+}
+.launch-settings label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  min-height: 64px;
+  border-bottom: 1px solid var(--line);
+  font-size: 16px;
+}
+.launch-settings select {
+  background: #1a2b35;
+  border: 1px solid #e5f3ff35;
+  padding: 8px 12px;
+  width: 125px;
+  border-radius: 4px;
+}
+.launch-settings input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--gold);
+}
+.launch-picker {
+  display: grid;
+  grid-template-columns: minmax(230px, 0.56fr) 1fr;
+  gap: clamp(32px, 6vw, 110px);
+  width: min(100%, 1150px);
+  margin: auto;
+  padding: 4vh 0;
+}
+.zone-list button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  gap: 20px;
+  padding: 21px 18px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  margin-bottom: 12px;
+  background: #18272fc2;
+  font-size: 18px;
+  font-weight: 600;
+}
+.zone-list button:hover {
+  background: #26333a;
+}
+.zone-list button[aria-pressed='true'] {
+  color: var(--gold);
+  border-color: var(--gold);
+  background: #ffcf5912;
+  box-shadow: inset 3px 0 var(--gold);
+}
+.zone-list small {
+  display: block;
+  margin-top: 6px;
+  font-weight: normal;
+}
+.zone-number {
+  font: italic 700 24px var(--font);
+  opacity: 0.75;
+}
+.zone-preview {
+  background: #15252cf5;
+  border: 1px solid #b8cdcc36;
+  border-radius: 7px;
+  overflow: hidden;
+  align-self: center;
+}
+.zone-chart {
+  display: block;
+  width: 100%;
+  max-height: 44vh;
+  background: radial-gradient(ellipse at 50% 35%, #294340, #11252d);
+  border-bottom: 1px solid var(--line);
+}
+.zone-info {
+  padding: 22px 26px;
+}
+.zone-info h2 {
+  font-size: 24px;
+}
+.zone-info p {
+  line-height: 1.7;
+  color: #b9c9cc;
+  margin-top: 8px;
+}
+.zone-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 22px;
+}
+.zone-actions button {
+  padding: 13px 18px;
+}
+.zone-actions .launch-action {
+  min-width: 148px;
+  gap: 20px;
+}
+.game-menu [role='alert'] {
+  color: #ffbba8;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .game-menu {
+    --edge: 6vw;
+  }
+  .launch-picker {
+    grid-template-columns: 100%;
+    gap: 12px;
+    padding: 18px 0;
+  }
+  .launch-title h1 {
+    font-size: 12vw;
+  }
+  .game-menu .brand img {
+    width: 25px;
+  }
+  .game-menu .brand b {
+    font-size: 16px;
+  }
+  .zone-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .zone-list h1 {
+    grid-column: 1/-1;
+    margin-bottom: 6px;
+  }
+  .zone-list button {
+    padding: 14px 10px;
+    gap: 8px;
+    font-size: 16px;
+    margin: 0;
+  }
+  .zone-number {
+    font-size: 17px;
+  }
+  .zone-list svg {
+    display: none;
+  }
+  .zone-info {
+    padding: 16px;
+  }
+  .zone-actions {
+    gap: 6px;
+  }
+  .zone-actions button {
+    padding-inline: 12px;
+  }
+  .zone-actions .launch-action {
+    min-width: 124px;
+    gap: 12px;
+  }
+  .game-menu footer {
+    font-size: 12px;
+  }
+  .game-menu footer i {
+    width: 10px;
+  }
+}
+@media (max-height: 550px) {
+  .game-menu {
+    padding-block: 12px;
+  }
+  .launch-title {
+    padding: 16px 0;
+  }
+  .launch-title h1 {
+    font-size: min(9vw, 62px);
+  }
+  .launch-title button {
+    height: 46px;
+  }
+  .launch-rule {
+    margin: 10px 0 22px 4px;
+  }
+}

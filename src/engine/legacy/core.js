@@ -30,7 +30,6 @@ const CFG = {
   fire: 100,          // fire intensity, %
   flyby: 5,           // fly-by frequency 0..10
   auto: true,         // automatic flight ops
-  counts: { f15: 4, f16: 4, f22: 2, f35: 2, a10: 2, e3: 1, kc46: 1, c130: 1, kc130: 1, ac130: 1, c17: 1, mq9: 1, uh60: 2, ah64: 2, uh1: 2 },  // air wing composition
   baseName: 'SAND ISLAND',   // the base's radio name (tower, panel)
   season: 'auto',     // auto (PC date) / spring / summer / autumn / winter
   weather: true,      // snowfall in winter, falling leaves in autumn

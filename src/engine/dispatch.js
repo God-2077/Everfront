@@ -4,38 +4,39 @@ const actors = new Map(),
   modelPool = new Map();
 function buildActor(u, key) {
   let mesh, model, crane, rig;
+  const modelId = mapSim.assets[u.role].model;
   if (key === 'wreck') {
     mesh = new THREE.Group();
     taper(mesh, 2.15, 0.54, 1.25, 0x353433, 0, 0.27, 0, 0.74, 0.88);
     box(mesh, 1, 0.38, 0.88, 0x59443c, -0.15, 0.63, 0).rotation.z = -0.23;
     for (const z of [-0.68, 0.68]) box(mesh, 2.36, 0.28, 0.17, 0x252322, 0, 0.2, z);
     mergeStatic(mesh, []);
-  } else if (u.role === 'bomber') {
+  } else if (modelId === 'bomber') {
     mesh = buildTu22();
-    mesh.scale.setScalar(1.3);
+    mesh.scale.setScalar(mapSim.aircraftScale(u.role));
   } else if (u.kind === 'air') {
     const cls = AIRCRAFT_TYPES[u.role];
     model = cls.buildModel();
     mesh = model.group;
     mesh.scale.setScalar(cls.spec.scale);
     model.setFold(0);
-    if (!u.heli && u.role !== 'kc46' && !u.enemy) {
+    if (!u.heli && modelId !== 'kc46' && !u.enemy) {
       const s = mapSim.socket(u.role);
       cyl(mesh, 0.053, 0.074, 0.125, 10, 0x434b55, s.x, s.y - 0.0625, 0).name = 'socket';
       cyl(mesh, 0.051, 0.051, 0.012, 10, 0xd1ac61, s.x, s.y, 0);
     }
-  } else if (u.role === 'fueler' || u.role === 'ammo') {
-    mesh = VEH_BUILD[u.role]();
+  } else if (modelId === 'fueler' || modelId === 'ammo') {
+    mesh = VEH_BUILD[modelId]();
     mesh.scale.setScalar(1.55);
     const table = mesh.getObjectByName('table');
     if (table)
       table.children.filter((c) => c.name.startsWith('load:')).forEach((c, i) => (c.visible = i === 0));
-  } else if (u.role === 'engineer' || u.role === 'maint') {
+  } else if (modelId === 'maint') {
     mesh = VEH_BUILD.maint();
     crane = new Crane(mesh);
   } else {
-    if (['shield', 'guard', 'flak'].includes(u.role)) {
-      rig = buildRegionalRig(u.role, u.enemy);
+    if (['shield', 'guard', 'flak'].includes(modelId)) {
+      rig = buildRegionalRig(modelId, u.enemy);
       mesh = rig.root;
     } else {
       mesh = new THREE.Group();

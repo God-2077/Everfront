@@ -1,0 +1,825 @@
+{
+  "version": 1,
+  "types": {
+    "f16": {
+      "type": "air",
+      "model": "f16",
+      "name": "战斗机",
+      "pace": 1,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 148,
+      "style": "连发 / 弧线",
+      "hp": 100,
+      "capabilities": [
+        "fast"
+      ],
+      "tank": 106,
+      "burn": 1,
+      "maxArcs": 12,
+      "maxRounds": 150,
+      "capacity": 0,
+      "airframe": {
+        "tag": "F-16C",
+        "len": 1.9,
+        "span": 1.2,
+        "park": "f",
+        "scale": 1.25
+      },
+      "taxiRadius": 1.825,
+      "halfSpan": 1.5,
+      "raidOrder": 0
+    },
+    "f15": {
+      "type": "air",
+      "model": "f15",
+      "name": "重型战斗机",
+      "pace": 1.02,
+      "turnScale": 0.93,
+      "accel": 0.94,
+      "reach": 178,
+      "style": "连发 / 弧线",
+      "hp": 100,
+      "capabilities": [
+        "fast",
+        "strike"
+      ],
+      "tank": 124,
+      "burn": 1.08,
+      "maxArcs": 16,
+      "maxRounds": 165,
+      "capacity": 0,
+      "airframe": {
+        "tag": "F-15E",
+        "len": 2.4,
+        "span": 1.7,
+        "park": "f",
+        "scale": 1.25
+      },
+      "taxiRadius": 1.825,
+      "halfSpan": 1.5,
+      "raidOrder": 1
+    },
+    "f22": {
+      "type": "air",
+      "model": "f22",
+      "name": "高速战斗机",
+      "pace": 1.08,
+      "turnScale": 1.14,
+      "accel": 1.12,
+      "reach": 184,
+      "style": "连发 / 弹出",
+      "hp": 100,
+      "capabilities": [
+        "fast"
+      ],
+      "tank": 118,
+      "burn": 1.16,
+      "maxArcs": 14,
+      "maxRounds": 180,
+      "capacity": 0,
+      "airframe": {
+        "tag": "F-22A",
+        "len": 2.4,
+        "span": 1.7,
+        "park": "f",
+        "scale": 1.25
+      },
+      "taxiRadius": 1.825,
+      "halfSpan": 1.5,
+      "raidOrder": 3
+    },
+    "f35": {
+      "type": "air",
+      "model": "f35",
+      "name": "多用途机",
+      "pace": 1,
+      "turnScale": 1.05,
+      "accel": 1.08,
+      "reach": 166,
+      "style": "连发 / 弹出",
+      "hp": 100,
+      "capabilities": [
+        "fast",
+        "strike"
+      ],
+      "tank": 115,
+      "burn": 1.04,
+      "maxArcs": 14,
+      "maxRounds": 150,
+      "capacity": 0,
+      "airframe": {
+        "tag": "F-35A",
+        "len": 2,
+        "span": 1.4,
+        "park": "f",
+        "scale": 1.25
+      },
+      "taxiRadius": 1.825,
+      "halfSpan": 1.5,
+      "raidOrder": 2
+    },
+    "a10": {
+      "type": "air",
+      "model": "a10",
+      "name": "攻击机",
+      "pace": 0.86,
+      "turnScale": 0.92,
+      "accel": 0.85,
+      "reach": 122,
+      "style": "连续曳光",
+      "hp": 100,
+      "capabilities": [
+        "fast",
+        "strike"
+      ],
+      "tank": 128,
+      "burn": 0.95,
+      "maxArcs": 10,
+      "maxRounds": 225,
+      "capacity": 0,
+      "airframe": {
+        "tag": "A-10C",
+        "len": 2.1,
+        "span": 2.2,
+        "park": "f",
+        "scale": 1.25
+      },
+      "taxiRadius": 1.825,
+      "halfSpan": 1.5,
+      "raidOrder": 4
+    },
+    "mq9": {
+      "type": "air",
+      "model": "mq9",
+      "name": "无人机",
+      "pace": 0.76,
+      "turnScale": 0.8,
+      "accel": 0.7,
+      "reach": 112,
+      "style": "弧线",
+      "hp": 100,
+      "capabilities": [
+        "strike"
+      ],
+      "tank": 95,
+      "burn": 0.74,
+      "maxArcs": 9,
+      "maxRounds": 0,
+      "capacity": 0,
+      "airframe": {
+        "tag": "MQ-9",
+        "len": 1.3,
+        "span": 2.3,
+        "park": "d",
+        "scale": 1.15
+      },
+      "taxiRadius": 1.825,
+      "halfSpan": 1.5,
+      "socket": {
+        "x": 0.12,
+        "y": 0.32
+      }
+    },
+    "bomber": {
+      "type": "air",
+      "model": "bomber",
+      "name": "轰炸机",
+      "pace": 0.82,
+      "turnScale": 0.66,
+      "accel": 0.65,
+      "reach": 0,
+      "style": "机腹投弹",
+      "hp": 200,
+      "capabilities": [
+        "bomb"
+      ],
+      "tank": 182,
+      "burn": 1.2,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 0,
+      "maxBombs": 16,
+      "airframe": {
+        "tag": "Tu-22",
+        "len": 5,
+        "span": 4,
+        "park": "f",
+        "scale": 1.3
+      },
+      "taxiRadius": 1.825,
+      "halfSpan": 1.5,
+      "raidOrder": 5
+    },
+    "e3": {
+      "type": "air",
+      "model": "e3",
+      "name": "预警机",
+      "pace": 0.81,
+      "turnScale": 0.7,
+      "accel": 0.72,
+      "reach": 0,
+      "style": "空中预警",
+      "hp": 100,
+      "capabilities": [
+        "awacs"
+      ],
+      "tank": 204,
+      "burn": 1,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 0,
+      "airframe": {
+        "tag": "E-3",
+        "len": 4.9,
+        "span": 4.6,
+        "park": "h",
+        "scale": 1.05
+      },
+      "taxiRadius": 2.85,
+      "halfSpan": 2.55,
+      "socket": {
+        "x": 0.85,
+        "y": 0.69
+      },
+      "raidOrder": 6
+    },
+    "kc46": {
+      "type": "air",
+      "model": "kc46",
+      "name": "加油机",
+      "pace": 0.93,
+      "turnScale": 0.77,
+      "accel": 0.73,
+      "reach": 0,
+      "style": "支援",
+      "hp": 100,
+      "capabilities": [
+        "tanker"
+      ],
+      "tank": 220,
+      "burn": 0.91,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 330,
+      "airframe": {
+        "tag": "KC-46",
+        "len": 5.3,
+        "span": 5,
+        "park": "h",
+        "scale": 1.05
+      },
+      "taxiRadius": 3.05,
+      "halfSpan": 2.8
+    },
+    "c130": {
+      "type": "air",
+      "model": "c130",
+      "name": "运输机",
+      "pace": 0.9,
+      "turnScale": 0.78,
+      "accel": 0.75,
+      "reach": 0,
+      "style": "车辆运输",
+      "hp": 100,
+      "capabilities": [
+        "lift"
+      ],
+      "tank": 154,
+      "burn": 0.85,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 0,
+      "airframe": {
+        "tag": "C-130J",
+        "len": 3.2,
+        "span": 4.2,
+        "park": "h",
+        "scale": 1.05
+      },
+      "taxiRadius": 2.45,
+      "halfSpan": 2.35,
+      "socket": {
+        "x": 0.67,
+        "y": 0.61
+      }
+    },
+    "c17": {
+      "type": "air",
+      "model": "c17",
+      "name": "重型运输机",
+      "pace": 0.86,
+      "turnScale": 0.78,
+      "accel": 0.72,
+      "reach": 0,
+      "style": "车辆运输",
+      "hp": 100,
+      "capabilities": [
+        "lift"
+      ],
+      "tank": 190,
+      "burn": 1,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 0,
+      "airframe": {
+        "tag": "C-17",
+        "len": 5.6,
+        "span": 5.4,
+        "park": "h",
+        "scale": 1.05
+      },
+      "taxiRadius": 3.2,
+      "halfSpan": 3,
+      "socket": {
+        "x": 0.85,
+        "y": 0.88
+      }
+    },
+    "uh60": {
+      "type": "air",
+      "model": "uh60",
+      "name": "运输直升机",
+      "pace": 1,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 0,
+      "style": "垂直运输",
+      "hp": 100,
+      "capabilities": [
+        "rotor",
+        "lift"
+      ],
+      "tank": 98,
+      "burn": 0.81,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 0,
+      "airframe": {
+        "tag": "UH-60",
+        "len": 1.9,
+        "span": 1.6,
+        "park": "heli",
+        "scale": 1.25
+      },
+      "taxiRadius": 1.825,
+      "halfSpan": 1.5
+    },
+    "uh1": {
+      "type": "air",
+      "model": "uh1",
+      "name": "通用直升机",
+      "pace": 0.92,
+      "turnScale": 1,
+      "accel": 0.9,
+      "reach": 0,
+      "style": "支援",
+      "hp": 100,
+      "capabilities": [
+        "rotor",
+        "lift"
+      ],
+      "tank": 86,
+      "burn": 0.76,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 0,
+      "airframe": {
+        "tag": "UH-1Y",
+        "len": 1.9,
+        "span": 1.6,
+        "park": "heli",
+        "scale": 1.25
+      },
+      "taxiRadius": 1.825,
+      "halfSpan": 1.5
+    },
+    "ah64": {
+      "type": "air",
+      "model": "ah64",
+      "name": "攻击直升机",
+      "pace": 1,
+      "turnScale": 1.05,
+      "accel": 0.9,
+      "reach": 115,
+      "style": "连发 / 弧线",
+      "hp": 100,
+      "capabilities": [
+        "rotor",
+        "strike"
+      ],
+      "tank": 97,
+      "burn": 0.85,
+      "maxArcs": 8,
+      "maxRounds": 130,
+      "capacity": 0,
+      "airframe": {
+        "tag": "AH-64D",
+        "len": 1.9,
+        "span": 1.6,
+        "park": "heli",
+        "scale": 1.25
+      },
+      "taxiRadius": 1.825,
+      "halfSpan": 1.5
+    },
+    "shield": {
+      "type": "ground",
+      "model": "shield",
+      "name": "防空车",
+      "pace": 0.96,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 195,
+      "style": "升空弧线",
+      "hp": 100,
+      "capabilities": [
+        "airDefense"
+      ],
+      "tank": 82,
+      "burn": 1,
+      "maxArcs": 24,
+      "maxRounds": 0,
+      "capacity": 0,
+      "raidOrder": 2
+    },
+    "flak": {
+      "type": "ground",
+      "model": "flak",
+      "name": "自行高射炮车",
+      "pace": 0.92,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 106,
+      "style": "持续曳光",
+      "hp": 100,
+      "capabilities": [
+        "airDefense"
+      ],
+      "tank": 92,
+      "burn": 1.08,
+      "maxArcs": 0,
+      "maxRounds": 560,
+      "capacity": 0,
+      "raidOrder": 1
+    },
+    "guard": {
+      "type": "ground",
+      "model": "guard",
+      "name": "守备坦克",
+      "pace": 0.9,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 94,
+      "style": "重型曳光",
+      "hp": 100,
+      "capabilities": [],
+      "tank": 88,
+      "burn": 1.15,
+      "maxArcs": 0,
+      "maxRounds": 42,
+      "capacity": 0,
+      "raidOrder": 0
+    },
+    "truck": {
+      "type": "ground",
+      "model": "truck",
+      "name": "运输车",
+      "pace": 1,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 0,
+      "style": "物资运输",
+      "hp": 100,
+      "capabilities": [
+        "supply"
+      ],
+      "tank": 76,
+      "burn": 0.83,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 0,
+      "raidOrder": 3
+    },
+    "engineer": {
+      "type": "ground",
+      "model": "maint",
+      "name": "工程作业车",
+      "pace": 1,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 0,
+      "style": "工程抢修",
+      "hp": 100,
+      "capabilities": [
+        "repair"
+      ],
+      "tank": 100,
+      "burn": 0.8,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 0
+    },
+    "fueler": {
+      "type": "ground",
+      "model": "fueler",
+      "name": "加油车",
+      "pace": 0.9,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 0,
+      "style": "燃油保障",
+      "hp": 100,
+      "capabilities": [
+        "refuel"
+      ],
+      "tank": 90,
+      "burn": 0.86,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 380
+    },
+    "ammo": {
+      "type": "ground",
+      "model": "ammo",
+      "name": "弹药车",
+      "pace": 0.92,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 0,
+      "style": "载荷补给",
+      "hp": 100,
+      "capabilities": [
+        "rearm"
+      ],
+      "tank": 90,
+      "burn": 0.9,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 600
+    },
+    "maint": {
+      "type": "ground",
+      "model": "maint",
+      "name": "机务车",
+      "pace": 0.95,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 0,
+      "style": "机务检修",
+      "hp": 100,
+      "capabilities": [
+        "maintain"
+      ],
+      "tank": 92,
+      "burn": 0.85,
+      "maxArcs": 0,
+      "maxRounds": 0,
+      "capacity": 0
+    },
+    "battery": {
+      "type": "facility",
+      "model": "battery",
+      "name": "防空阵地",
+      "pace": 0,
+      "turnScale": 1,
+      "accel": 1,
+      "reach": 220,
+      "style": "升空弧线",
+      "hp": 100,
+      "capabilities": [
+        "airDefense"
+      ],
+      "tank": 0,
+      "burn": 0,
+      "maxArcs": 40,
+      "maxRounds": 0,
+      "capacity": 0,
+      "kind": "battery",
+      "footprint": [
+        3,
+        3
+      ]
+    },
+    "hangar": {
+      "type": "facility",
+      "name": "机库",
+      "model": "hangar",
+      "hp": 100,
+      "capabilities": [
+        "hangar"
+      ],
+      "kind": "hangar",
+      "footprint": [
+        6.4,
+        5.4
+      ]
+    },
+    "tower": {
+      "type": "facility",
+      "name": "塔台",
+      "model": "tower",
+      "hp": 100,
+      "capabilities": [
+        "tower"
+      ],
+      "kind": "tower",
+      "footprint": [
+        3,
+        3
+      ]
+    },
+    "depot": {
+      "type": "facility",
+      "name": "物资仓库",
+      "model": "depot",
+      "hp": 100,
+      "capabilities": [
+        "depot"
+      ],
+      "kind": "depot",
+      "footprint": [
+        4,
+        4
+      ]
+    },
+    "shelter": {
+      "type": "facility",
+      "name": "机堡",
+      "model": "shelter",
+      "hp": 100,
+      "capabilities": [
+        "service"
+      ],
+      "kind": "service",
+      "footprint": [
+        3.25,
+        3.4
+      ]
+    },
+    "largeHall": {
+      "type": "facility",
+      "name": "大型机库",
+      "model": "largeHall",
+      "hp": 100,
+      "capabilities": [
+        "hangar"
+      ],
+      "kind": "hangar",
+      "footprint": [
+        6.4,
+        5.4
+      ]
+    },
+    "repairHall": {
+      "type": "facility",
+      "name": "维修机库",
+      "model": "repairHall",
+      "hp": 100,
+      "capabilities": [
+        "hangar"
+      ],
+      "kind": "hangar",
+      "footprint": [
+        6.4,
+        5.4
+      ]
+    },
+    "control": {
+      "type": "facility",
+      "name": "指挥塔",
+      "model": "control",
+      "hp": 100,
+      "capabilities": [
+        "service"
+      ],
+      "kind": "service",
+      "footprint": [
+        3.25,
+        3.4
+      ]
+    },
+    "office": {
+      "type": "facility",
+      "name": "勤务中心",
+      "model": "office",
+      "hp": 100,
+      "capabilities": [
+        "service"
+      ],
+      "kind": "service",
+      "footprint": [
+        5.6,
+        6.4
+      ]
+    },
+    "tankFarm": {
+      "type": "facility",
+      "name": "燃料站",
+      "model": "tankFarm",
+      "hp": 100,
+      "capabilities": [
+        "service"
+      ],
+      "kind": "service",
+      "footprint": [
+        9.4,
+        6.2
+      ]
+    },
+    "fire": {
+      "type": "facility",
+      "name": "消防站",
+      "model": "fire",
+      "hp": 100,
+      "capabilities": [
+        "service"
+      ],
+      "kind": "service",
+      "footprint": [
+        4.5,
+        3.9
+      ]
+    },
+    "shop": {
+      "type": "facility",
+      "name": "车辆维修厂",
+      "model": "shop",
+      "hp": 100,
+      "capabilities": [
+        "shop"
+      ],
+      "kind": "shop",
+      "footprint": [
+        7,
+        5.8
+      ]
+    },
+    "fuel": {
+      "type": "facility",
+      "name": "储油站",
+      "model": "fuel",
+      "hp": 100,
+      "capabilities": [
+        "fuel"
+      ],
+      "kind": "fuel",
+      "footprint": [
+        6,
+        5
+      ]
+    },
+    "store": {
+      "type": "facility",
+      "name": "弹药库",
+      "model": "store",
+      "hp": 100,
+      "capabilities": [
+        "store"
+      ],
+      "kind": "store",
+      "footprint": [
+        6,
+        5
+      ]
+    },
+    "power": {
+      "type": "facility",
+      "name": "动力站",
+      "model": "power",
+      "hp": 100,
+      "capabilities": [
+        "power"
+      ],
+      "kind": "power",
+      "footprint": [
+        3,
+        3
+      ]
+    },
+    "radar": {
+      "type": "facility",
+      "name": "雷达站",
+      "model": "radar",
+      "hp": 100,
+      "capabilities": [
+        "radar"
+      ],
+      "kind": "radar",
+      "footprint": [
+        4,
+        4
+      ]
+    },
+    "strip": {
+      "type": "facility",
+      "name": "跑道",
+      "kind": "strip",
+      "model": "strip",
+      "hp": 100,
+      "capabilities": [
+        "runway"
+      ]
+    }
+  }
+}

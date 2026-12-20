@@ -2,8 +2,7 @@
 // use simulation seconds. Moving the observer must never advance the world.
 const RT = () => T;
 const AUD = { armed: false, fighting: false, heavy: 0 };
-const storageKey = 'everfront.region.3';
-const saveKeys = [storageKey, 'everfront.world.1'];
+const storageKey = saveKey(mapSim.mapId);
 const defaults = {
   distance: 'far',
   pressure: 1,
@@ -45,42 +44,44 @@ function worldSeconds() {
   return (9 * 3600 + 16 * 60 + world.s.t * 8) % 86400;
 }
 function checkpoint() {
-  if (!canSave || saveBlocked) return;
+  if (!canSave || saveBlocked) return false;
   try {
     localStorage.setItem(storageKey, JSON.stringify(world.s));
     if (writeFailed) world.log('自动存档已恢复', 'ok', true);
     writeFailed = false;
+    return true;
   } catch {
     if (!writeFailed) world.log('无法写入存档 · 请检查浏览器存储空间', 'warn', true);
     writeFailed = true;
+    return false;
   }
 }
 function setupWorld() {
-  try {
-    const saved = localStorage.getItem(storageKey);
-    const raw = JSON.parse(saved);
-    if (
-      raw?.version === mapSim.saveVersion &&
-      raw?.bases?.length === mapSim.fields.length &&
-      Array.isArray(raw.units)
-    ) {
-      world = new mapSim.Region(settings, raw);
-      world.validate();
-      settings = world.s.settings;
-    } else {
-      if (saved !== null) saveBlocked = true;
-      if (localStorage.getItem('everfront.world.1') !== null) saveBlocked = true;
+  if (!launch.fresh) {
+    try {
+      const saved = localStorage.getItem(storageKey);
+      if (saved !== null) {
+        const raw = JSON.parse(saved);
+        if (!mapSim.compatibleSave(raw)) throw Error('存档与地图不匹配');
+        world = new mapSim.Region(settings, raw);
+        world.validate();
+        settings = world.s.settings;
+      } else if (mapSim.mapId === 'songling' && localStorage.getItem('everfront.world.1') !== null) {
+        saveBlocked = true;
+      }
+    } catch {
+      world = null;
+      saveBlocked = true;
     }
-  } catch {
-    world = null;
-    saveBlocked = true;
   }
+  Object.assign(settings, launch.graphics);
   world ??= new mapSim.Region(settings, null, Math.floor(Math.random() * 1e8) + 1);
+  world.validate();
   if (saveBlocked) world.log('旧存档未能读取 · 本次暂停保存，保留原存档', 'warn', true);
   T = world.s.t;
   daySeconds = worldSeconds();
   Object.assign(CFG, {
-    baseName: 'SONGLING',
+    baseName: mapSim.mapId.toUpperCase(),
     subtitles: false,
     showPanel: false,
     saveState: false,
@@ -113,6 +114,7 @@ function applyLight() {
 function setOption(key, value) {
   if (!(key in defaults)) return;
   settings[key] = value;
+  saveGraphics(key, value);
   if (key === 'pressure') {
     world.s.next = T + world.interval();
     world.log('自动来袭 · ' + mapSim.levelsOfPressure[value][0]);

@@ -4,39 +4,32 @@
    The camera looks from the south-west, so north (−Z) is the top-left corner of the screen and the runway runs from
    the bottom-left corner to the top-right one. Everything north of the runway is the airfield proper (taxiway, apron,
    shelters, hangars, tower), south of it the helicopter pad, the fire station, air defence and the tank line.
-   BASE_LAYOUT is the one source of positions: the models below and the ground traffic (airfield.js) both read it. */
+   Render the detailed apron in local coordinates, using the same sites as the simulation. */
+const mainField = mapSim.fields[0];
+const mainLayout = mapSim.layout[0];
+const localSite = p => ({ ...p, x: p.x - mainField.x, z: p.z - mainField.z });
+const mainSites = mainLayout.sites.map(localSite);
+const detailSite = model => mainSites.find(p => mapSim.assets[p.type].model === model);
+function runwayGeometry(strip) {
+  const { x, z, w } = localSite(strip);
+  return { x0: x - w, x1: x + w, z, w: 4.4, td: x - w + 10 };
+}
+const fuelSite = detailSite('tankFarm'), fireSite = detailSite('fire'), officeSite = detailSite('office');
 const BASE_LAYOUT = {
-  rwy: { x0: -64, x1: 64, z: 8, w: 4.4, td: -54 },          // td: touchdown point (x); 09L/27R: takeoffs
-  rwy2: { x0: -61, x1: 61, z: 22, w: 4.4, td: -51 },        // 09R/27L, south of it: landings; a little shorter (the perimeter road)
-  twy: { z: -2, x0: -66, x1: 68, w: 2.2 },                  // parallel taxiway (westbound)
-  links: [-64, -30, 0, 32, 64],                             // runway <-> taxiway links (x); -64 = departure end
-  hold: { x: -64, z: 2.6 },                                 // holding point of the departure link
-  apron: { x0: -42, x1: 42, z0: -3.1, z1: -26 },
-  lane: -16,                                                // apron taxi lane (z), eastbound
-  // apron <-> taxiway channels: in (north) west and centre; out (south) by the big hangar and at the east end (east of the
-  // last runway link: no head-on meeting there)
-  chIn: [-44, -4], chOut: [19.5, 66.5],
-  // remote stands at both ends of the apron (slabs joined to it, kept inside the fence): stand xs, rows (z)
-  remote: [{ x0: -67.2, x1: -42, z1: -17.6, xs: [-63, -54], rows: [-9] }, { x0: 42, x1: 66, z1: -26, xs: [49, 58], rows: [-9, -20] }],
-  // Kept as the central landscaping boundary. The regional perimeter encloses the new aprons.
-  fence: [[-80, -6], [-80, -56], [-72, -64], [72, -64], [80, -56], [80, 60], [72, 68], [-25, 68], [-61, 68], [-72, 68], [-80, 60], [-80, 32], [-108, 32], [-108, -6]],
-  fuel: [[-47, -40], [-40, -44], [-35, -40]], FUEL_R: 1.85,  // fuel farm tanks (the spur road runs in between)
-  // vehicle sheds with a roll-up door [x, z, w, d, door face 'n' / 'e' / 's' / 'w', depot point this far in front of the
-  // door]: the crew depots west / east (the cargo yard) and the heliport's; ground vehicles set off from inside and drive
-  // back in (groundops: garageDepot)
-  garages: [[-70.6, -5.8, 3.6, 3.6, 'e', 2.6], [41.2, -9.2, 3.4, 3.6, 's', 1.6], [2.8, 30.4, 3.4, 3.4, 'e', 1.0]],
-  // floodlight masts [x, z, aim x, aim z], each a real SpotLight (once only the first two: the rest were cones with no
-  // light pool on the ground, in rain / fog no volume's beam): clear of every taxiing wingtip (units.spec checks it)
-  masts: [[-30.1, -12.6, -32, -4], [30.9, -12.6, 28, -4],   // (behind the front row, in the gaps between stands: on the taxiway's edge a heavy's wing hit them)
-    [-48, -12, -54, -14], [62.3, -12, 56, -8], [34.5, 31, 22, 38]],
-  fireStation: [-4, 32, 6, 4.5]                             // x, z, w, d: three roll-up doors on its north side
+  ...mainLayout.detail,
+  rwy: runwayGeometry(mainLayout.strips[0]),
+  rwy2: runwayGeometry(mainLayout.strips[1] ?? mainLayout.strips[0]),
+  fireStation: fireSite && [fireSite.x, fireSite.z, 6, 4.5],
+  fuel: fuelSite ? [[-6, 1], [1, -3], [6, 1]].map(([x,z]) => [fuelSite.x+x, fuelSite.z+z]) : [],
 };
 const BL = BASE_LAYOUT;
-BL.crossZ = BL.rwy.z + BL.rwy.w / 2 + 1.6;   // holding line on the runway connectors in front of the north runway (crossing it)
-// holding point of 09R: departures from the south runway while the north one is closed (AIRFIELD.depR); as far from its
-// edge as HOLD is from 09L's, so a heavy's nose stays off it (1.6 put a C-17's nose over 09R under the arrivals)
-BL.hold2 = { x: BL.hold.x, z: BL.rwy2.z - BL.rwy2.w / 2 - (BL.rwy.z - BL.rwy.w / 2 - BL.hold.z) };
-BL.channels = [...BL.chIn, ...BL.chOut];
+if (mainLayout.detail) {
+  BL.crossZ = BL.rwy.z + BL.rwy.w / 2 + 1.6;   // holding line on the runway connectors in front of the north runway (crossing it)
+  // holding point of 09R: departures from the south runway while the north one is closed (AIRFIELD.depR); as far from its
+  // edge as HOLD is from 09L's, so a heavy's nose stays off it (1.6 put a C-17's nose over 09R under the arrivals)
+  BL.hold2 = { x: BL.hold.x, z: BL.rwy2.z - BL.rwy2.w / 2 - (BL.rwy.z - BL.rwy.w / 2 - BL.hold.z) };
+  BL.channels = [...BL.chIn, ...BL.chOut];
+}
 /* a polygon moved `d` inward: each side along its normal, neighbouring sides meet where their offset lines cross */
 function insetPoly(P, d) {
   let a2 = 0; for (let i = 0; i < P.length; i++) { const [x0, z0] = P[i], [x1, z1] = P[(i + 1) % P.length]; a2 += x0 * z1 - x1 * z0; }
@@ -51,45 +44,24 @@ function insetPoly(P, d) {
     return [ax + ux * t, az + uz * t];
   });
 }
-/* service roads inside the fence ([x, z] polylines): in from the gate past the fire station to the heli pad and the
-   barracks, out to the Patriot battery, behind the hangars to the tower, the ops buildings, the fuel farm and the
-   radar, and the perimeter road just inside the fence (its points pulled 5 units in toward the centre) */
-BL.roads = [
-  [[-85, 49], [-14, 49], [-14, 27.2], [36, 27.2]],
-  [[5.5, 27.2], [5.5, 48.5]],
-  [[-44, -26], [-44, -28.7], [36, -28.7], [40, -26]],
-  [[-43, -28.7], [-43, -41.5]], [[-18, -28.7], [-18, -38]], [[4, -28.7], [4, -32.2]], [[16, -28.7], [16, -33.5]], [[30, -28.7], [30, -30.6]],
-  [[36, -28.7], [41, -36]], [[-2, -28.7], [-2, -47.5]],
-  [[-75,-56],[75,-56],[75,62]],
-];
 BL.ROAD_W = 1.6;
-/* how far (x, z) is from the nearest road's centreline */
-function roadDist(x, z) {
-  let best = Infinity;
-  for (const r of BL.roads) for (let i = 0; i < r.length - 1; i++) {
-    const [ax, az] = r[i], [bx, bz] = r[i + 1], dx = bx - ax, dz = bz - az, u = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
-    best = Math.min(best, Math.hypot(x - ax - dx * u, z - az - dz * u));
-  }
-  return best;
-}
-/* the runway at (x, z), within margin m — null off it; and paved ground (a runway, the taxiway, the apron) */
-function runwayAt(x, z, m = 0) {
-  for (const R of [BL.rwy, BL.rwy2]) if (x > R.x0 - m && x < R.x1 + m && Math.abs(z - R.z) < R.w / 2 + m) return R;
-  return null;
-}
-function pavedAt(x, z) { const T = BL.twy, A = BL.apron; return !!runwayAt(x, z) || (x > T.x0 && x < T.x1 && Math.abs(z - T.z) < T.w / 2) || (x > A.x0 && x < A.x1 && z < A.z0 && z > A.z1); }
 /* parking: fighter / heavy stands in the front row, shelters (HAS) and hangars behind the lane, remote stands at the
    ends; everything is entered nose first (yaw: nose north) and left by pushback. kind: 'f' fighter, 'h' heavy, 'd' drone */
 function layoutParking() {
   const P = { shelters: [], hangars: [], stands: [], remote: [], heli: [] }, N = 90 * DEG;   // N: yaw of a nose pointing north (−Z)
-  for (let k = 0; k < 7; k++) P.stands.push({ x: -37 + 4.6 * k, z: -9, kind: 'f', row: 'a' });
-  for (const x of [4, 13, 26, 35]) P.stands.push({ x, z: -9.5, kind: 'h', row: 'a' });   // the gap: out channel 19.5; the noses (and their tugs) clear of the lane
-  for (const x of [-37.5, -32, -26.5, -21, -15.5]) P.shelters.push({ x, z: -22, kind: 'f', row: 'b', door: 0, w: 4.4, d: 5.6 });
-  P.hangars.push({ x: 4.5, z: -23.8, kind: 'h', row: 'b', door: 0, w: 11, d: 9, size: 'big' });
-  P.hangars.push({ x: 17.5, z: -23, kind: 'h', row: 'b', door: 0, w: 8.6, d: 7.4, size: 'medium' });
-  for (const x of [27, 32.5]) P.hangars.push({ x, z: -21.6, kind: 'd', row: 'b', door: 0, w: 4.6, d: 4.4, size: 'small' });
-  for (const r of BL.remote) for (const z of r.rows) for (const x of r.xs) P.remote.push({ x, z, kind: 'r', row: z > -15 ? 'a' : 'c' });   // the east channel runs past the east end
-  for (const z of [32, 38, 44]) for (const x of [11, 17, 23, 29]) P.heli.push({ x, z, yaw: 0, kind: 'heli', occ: null });   // south of the south runway
+  for (const stand of mainLayout.stands) {
+    const p = localSite(stand);
+    if (p.apron === 'central') P.stands.push({ ...p, kind: p.x < 0 ? 'f' : 'h' });
+    if (p.apron === 'remote') P.remote.push(p);
+    if (p.apron === 'rotor') P.heli.push(p);
+  }
+  for (const site of mainSites) {
+    const model = mapSim.assets[site.type].model;
+    if (model === 'shelter') P.shelters.push({ ...site, door: 0, w: 4.4, d: 5.6 });
+    if (model === 'largeHall') P.hangars.push({ ...site, door: 0, w: 11, d: 9, size: 'big' });
+    if (model === 'repairHall') P.hangars.push({ ...site, door: 0, w: 8.6, d: 7.4, size: 'medium' });
+  }
+  for (const p of BL.smallHangars ?? []) P.hangars.push({ ...p, door: 0, w: 4.6, d: 4.4, size: 'small' });
   for (const l of [P.stands, P.shelters, P.hangars, P.remote]) for (const s of l) { s.yaw = N; s.occ = null; }
   return P;
 }
@@ -259,7 +231,7 @@ function buildLightMast(p, x, z, aimX, aimZ) {
 /* roads: asphalt strips along the polylines, a disc at every bend (merged with the rest of the base) */
 function buildRoads(p) {
   const W = BL.ROAD_W, C = 0x56585a;
-  for (const r of BL.roads) {
+  for (const r of BL.roads ?? []) {
     for (let i = 0; i < r.length - 1; i++) {
       const [ax, az] = r[i], [bx, bz] = r[i + 1], m = box(p, Math.hypot(bx - ax, bz - az), 0.04, W, C, (ax + bx) / 2, 0.002, (az + bz) / 2);
       m.rotation.y = Math.atan2(-(bz - az), bx - ax); m.castShadow = false;
@@ -311,14 +283,16 @@ function buildRunway(g, R, names, lines, rabbit, papi) {
 function buildBase() {
   OBSTACLES.length = 0; OBSTACLES.top = 0;
   const g = new THREE.Group(), dyn = [], win = windowMat(), R = BL.rwy, TW = BL.twy, A = BL.apron;
+  g.position.set(mainField.x, 0, mainField.z);
+  if (!mainLayout.detail) return { group: g, winMat: win, guards: [], floods: [], mounts: {}, skyLights: [] };
   const lines = [];   // light lists for navLights
   const rabbit = [], my = 0.046;
   // --- runways: the north one (09L/27R); the south one (09R/27L) in its own group, with the connectors on from the links
   // and a holding line in front of the north runway; the one at the departure link (x −64, past 09L's end) takes the
   // departures down to 09R while 09L is closed
-  buildRunway(g, R, [['09L', '27R']], lines, rabbit, -1);
+  buildRunway(g, R, [mainLayout.strips[0].marking], lines, rabbit, -1);
   const g2 = new THREE.Group(), R2 = BL.rwy2, lines2 = [];
-  buildRunway(g2, R2, [['09R', '27L']], lines2, rabbit, 1);
+  buildRunway(g2, R2, [mainLayout.strips[1].marking], lines2, rabbit, 1);
   for (const lx of BL.links) {
     slab(g2, lx - TW.w / 2, R.z + R.w / 2, lx + TW.w / 2, R2.z - R2.w / 2, 0.035, ASPH2);
     if (lx - TW.w / 2 < R.x0) slab(g2, lx - TW.w / 2, R.z - R.w / 2, R.x0, R.z + R.w / 2, 0.035, ASPH2);   // across the north runway's end
@@ -355,54 +329,47 @@ function buildBase() {
   buildRoads(g);
   // --- shelters, hangars, tower, radar, buildings
   const P = PARKING;
-  const allSites=mapSim.layout[0].sites;
-  const sites=allSites.slice(allSites.findIndex(p=>p.name==='机堡 1'));
   let first = g.children.length;
-  const bind = site => { isolateStructure(g,dyn,site,first); first=g.children.length; };
-  for (const [i,s] of P.shelters.entries()) {dyn.push(...buildShelter(g,s,win)); bind(sites[i]);}
+  const bind = site => { isolateStructure(g, dyn, site, first); first = g.children.length; };
+  for (const s of P.shelters) { dyn.push(...buildShelter(g,s,win)); bind(s); }
   for (const s of P.hangars) {
     dyn.push(...buildHangar(g,s,win));
-    // Only the two repair hangars have a damage state. The two small
-    // shelters must never borrow the tower or service building's pivot.
-    bind(allSites.find(p=>p.kind==='hangar' && p.x===s.x && p.z===s.z));
+    bind(s.id ? s : null);
   }
-  const tower = buildTower(g, -7, -31, win); bind(sites[7]);
-  const radar = buildRadar(g, 16, -36); dyn.push(radar); bind(sites.find(p=>p.kind==="radar"));
-  buildBuilding(g, -24, -32, 8, 3.6, 1.8, win); buildBuilding(g, -24, -38, 8, 3.6, 1.8, win);
-  bind(sites[8]);
+  const control = detailSite('control');
+  const tower = control && buildTower(g, control.x, control.z, win);
+  bind(control);
+  if (officeSite) {
+    for (const dz of [3,-3]) buildBuilding(g, officeSite.x, officeSite.z + dz, 8, 3.6, 1.8, win);
+    bind(officeSite);
+  }
   buildBuilding(g, 4, -34, 6, 3.4, 2.6, win); buildBuilding(g, 30, -32.5, 5, 4, 1.8, win);
   buildBuilding(g, 52, 32, 10, 3.6, 2.2, win, 0.5, 0x8a8370); buildBuilding(g, 40, 42, 10, 3.6, 2.2, win, 0.5, 0x8a8370);   // barracks
   first=g.children.length;
-  buildBuilding(g, BL.fireStation[0], BL.fireStation[1], BL.fireStation[2], BL.fireStation[3], 2.0, win, 0, 0x9a6a5a);   // fire station
+  if (fireSite) buildBuilding(g, BL.fireStation[0], BL.fireStation[1], BL.fireStation[2], BL.fireStation[3], 2.0, win, 0, 0x9a6a5a);   // fire station
   GARAGE_DOORS.length = 0;
-  GARAGE_DOORS.push(...rollDoors(g, ...BL.fireStation, 'n', 3, 1.7, 1.5, 2, 0x8a2a20, 1));    // its doors, onto the south runway (FIRE_DOORS)
-  bind(sites[10]);
+  if (fireSite) GARAGE_DOORS.push(...rollDoors(g, ...BL.fireStation, 'n', 3, 1.7, 1.5, 2, 0x8a2a20, 1));    // its doors, onto the south runway (FIRE_DOORS)
+  bind(fireSite);
   for (const G of BL.garages) GARAGE_DOORS.push(...buildGarage(g, G, win));
   first=g.children.length;
   for (const [x, z] of BL.fuel) { obstacle(g, x, z, BL.FUEL_R * 2, BL.FUEL_R * 2, 2.12, 0, roundRoof(x, z, BL.FUEL_R, 2.12)); cyl(g, BL.FUEL_R - 0.05, BL.FUEL_R - 0.05, 2.0, 12, 0xd8d8d0, x, 1.0, z); cyl(g, BL.FUEL_R, BL.FUEL_R, 0.12, 12, ROOF_MAT, x, 2.06, z); }   // fuel farm
-  bind(sites[9]);
+  bind(fuelSite);
   // --- fence, guard towers, gate road
   // The regional perimeter replaces the old fence through the expanded aprons.
   const guards = [];
-  for (const [x,z] of [[-141,-248],[220,-248],[220,136],[-141,136]]) guards.push(buildGuardTower(g,x,z,Math.atan2(-z,x)));
+  for (const [x,z] of BL.guards) guards.push(buildGuardTower(g,x,z,Math.atan2(-z,x)));
   // The regional engine owns every movable vehicle, so the baked vehicles and the
   // enemy-column road stub are omitted here. The base keeps its buildings, lights
   // and airfield geometry.
   const mounts = {ciws:[],aa:[],tanks:[],sams:[],shorad:[]}, pr=null;
   // --- lights: runway edge, thresholds, approach lights + sequenced flashers, PAPI, taxiway edges, apron masts
   for (let x = TW.x0; x <= TW.x1; x += 4) for (const sz of [-1, 1]) lines.push([x, 0.1, TW.z + sz * (TW.w / 2 + 0.2), 0x4a7cff]);
-  const navs = [navLights(g, lines, null, 0.8), ...tower.lights];
+  const navs = [navLights(g, lines, null, 0.8), ...(tower?.lights ?? [])];
   const floods = [];
   for (const [x, z, ax, az] of BL.masts) floods.push(buildLightMast(g, x, z, ax, az));
-  const skyLights = [[-30, 52], [60, -36], [-62, 30], [40, 52]].map(([x, z]) => buildSkyLight(g, x, z));
+  const skyLights = BL.skyLights.map(([x, z]) => buildSkyLight(g, x, z));
   dyn.push(...floods.map(f => f.holder), ...guards.map(s => s.holder), ...skyLights.map(s => s.holder), ...GARAGE_DOORS.map(o => o.g));
   mergeStatic(g, dyn);
   g.add(g2);                                                 // after the merge: the south runway keeps its own meshes
-  // structures the enemy aims at: a world point on each (cruise missiles, bombs) and the panel's site rows
-  const targets = [
-    ...P.shelters.map(s => ({ p: new V3(s.x, 1.6, s.z), name: 'HAS' })), ...P.hangars.slice(0, 2).map(s => ({ p: new V3(s.x, s.H * 0.8, s.z), name: 'HANGAR' })),
-    { p: new V3(-7, 4.5, -31), name: 'TOWER' }, { p: new V3(-24, 1.4, -35), name: 'OPS' }, { p: new V3(-41, 1.5, -41.5), name: 'FUEL' },
-    { p: new V3(-40, 1.2, 32), name: 'PATRIOT' }, { p: new V3(-4, 1.2, 32), name: 'FIRE STN' }, { p: new V3(20, 0.5, R.z), name: 'RUNWAY' }, { p: new V3(-20, 0.5, R.z), name: 'RUNWAY' }
-  ];
-  return { group: g, rwy2: g2, winMat: win, deckY: 0, mounts, radars: [radar], navs, rabbit, floods, guards, skyLights, targets, patriotRadar: pr, name: 'base' };
+  return { group: g, rwy2: g2, winMat: win, deckY: 0, mounts, navs, rabbit, floods, guards, skyLights, patriotRadar: pr, name: 'base' };
 }

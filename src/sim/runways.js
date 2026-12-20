@@ -18,7 +18,7 @@ function depart(world, u, k) {
   const r = layout[u.base].strips[k]
   bookRunway(world, u, u.base, k, false)
   u.mode = 'roll'
-  const x = !u.base && k < 2 ? -64 : r.x - r.w
+  const x = r.paired ? layout[u.base].strips[0].x - layout[u.base].strips[0].w : r.x - r.w
   u.path = taxiPath(u, [
     [x, r.lane, 0, 3],
     [x, r.z, 0, 3.6],
@@ -44,34 +44,35 @@ function admit(world, u, k) {
   return true
 }
 
-// Only the short northern and central links can economically absorb overflow.
+// Each strip lists which other lanes can accept overflow.
 // Reserve the east connector for one crossing at a time, including transports.
-const neighbors = { 0: [2], 2: [1, 0], 3: [5], 5: [3] }
 function divert(world, q, queues) {
   const u = q.inbound[0]
-  if (!u || u.base || u.mode !== 'home') return
-  const strips = layout[0].strips
+  if (!u || u.mode !== 'home') return
+  const base = u.base,
+    strips = layout[base].strips
   const closed = !q.indices.length
-  if (!closed && (world.s.t - u.holdSince < 18 || !neighbors[q.index])) return
-  const b = world.s.bases[0]
+  const neighbors = strips[q.index].divert
+  if (!closed && (world.s.t - u.holdSince < 18 || !neighbors?.length)) return
+  const b = world.s.bases[base]
   if (world.byId.get(b.apron)?.lift || b.airliftSlot?.until > world.s.t) return
   for (const v of world.traffic) {
-    if (v.dead || v.gone || v.kind !== 'air' || v.heli || (v.liftStripBase ?? v.base) !== 0) continue
+    if (v.dead || v.gone || v.kind !== 'air' || v.heli || (v.liftStripBase ?? v.base) !== base) continue
     if (crossingAprons(v)) return
     if (v.mode === 'approach' && v.path.length > 3 && strips[v.strip].lane === q.lane) return
   }
-  const options = closed ? strips.map((_, k) => k) : neighbors[q.index]
+  const options = closed ? strips.map((_, k) => k) : neighbors
   for (const k of options) {
     const r = strips[k]
-    if (r.lane === q.lane || (!closed && queues.has(r.lane)) || !world.operable(0, k)) continue
+    if (r.lane === q.lane || (!closed && queues.has(r.lane)) || !world.operable(base, k)) continue
     if (
       world.traffic.some(
         (v) =>
           v.kind === 'air' &&
           !v.dead &&
           !v.heli &&
-          (v.liftStripBase ?? v.base) === 0 &&
-          (strips[v.strip]?.lane === r.lane || (v.y < 1 && Math.abs(v.z - r.lane) < 5 && v.x > r.w - 12)),
+          (v.liftStripBase ?? v.base) === base &&
+          (strips[v.strip]?.lane === r.lane || (v.y < 1 && Math.abs(v.z - r.lane) < 5 && v.x > r.x + r.w - 12)),
       )
     )
       continue
@@ -101,7 +102,7 @@ export function sequenceRunways(world) {
       queues.set(u.base, field)
     }
     if (!field.has(lane)) {
-      const native = !u.base && index < 2 ? [1, 0] : [index]
+      const native = layout[u.base].strips[index].paired ? [1, 0] : [index]
       const indices = native.filter((k) => world.operable(u.base, k))
       field.set(lane, { index, indices, lane, inbound: [] })
     }
@@ -129,6 +130,6 @@ export function sequenceRunways(world) {
         }
       }
     }
-    if (!base) for (const q of field.values()) divert(world, q, field)
+    if (layout[base].strips.length > 1) for (const q of field.values()) divert(world, q, field)
   }
 }

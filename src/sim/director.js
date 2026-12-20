@@ -411,7 +411,7 @@ export class Director extends Logistics {
     const { s } = this
     const center = fields[r.target]
     // Never choose the access road assigned to a friendly ground column.
-    const used = new Set(s.raids.filter((v) => v.kind !== 'air').map((v) => v.entry - fields.length + 8))
+    const used = new Set(s.raids.filter((v) => v.kind !== 'air').map((v) => fields.find((f) => f.entry === v.entry)?.access))
     for (const u of s.units) if (u.enemy && !u.dead && u.mode === 'road' && u.road >= 0) used.add(u.road)
     if (r.objective === 'road') {
       const available = sections.filter(
@@ -509,7 +509,7 @@ export class Director extends Logistics {
       const transit = s.units.some((u) => u.order && u.mode === 'road' && dist(u, lead) < 180)
       r.objective = transit
         ? 'column'
-        : s.health[r.target + 8] === 0
+        : s.health[fields[r.target].access] === 0
           ? 'base'
           : ['base', 'road', 'patrol'][r.turn % 3]
       if (

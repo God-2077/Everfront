@@ -1,4 +1,4 @@
-import { fields, layout, point, dist, nodes, roads, sections, roadFactor } from './map.js'
+import { assets, fields, layout, point, dist, nodes, roads, sections, roadFactor, X, Z, clamp } from './map.js'
 import { clearLandingZone, landingSite, roadPoint } from './road-landing.js'
 import { maxTaxiRadius, taxiRadius } from './streets.js'
 import {
@@ -23,9 +23,9 @@ import {
 // Transports are normal roster aircraft. A lift reserves a vehicle's original
 // slot until boarding and its receiving slot until it is unloaded.
 export const carrierType = (u) =>
-  ['c130', 'c17'].includes(u.role) ? 'plane' : ['uh60', 'uh1'].includes(u.role) ? 'heli' : null
+  assets[u.role]?.capabilities.includes('lift') ? (assets[u.role].capabilities.includes('rotor') ? 'heli' : 'plane') : null
 export const liftNames = { plane: '运输机', heli: '运输直升机' }
-const apron = (i) => point(fields[i].x + (i ? 36 : 63), fields[i].z + (i ? 14 : 37))
+const apron = (i) => layout[i].apron
 function apronRoute(u, i, home = false) {
   const p = apron(i),
     s = slotPos(u)
@@ -40,13 +40,7 @@ function apronRoute(u, i, home = false) {
   return taxiPath(u, path.slice(1))
 }
 function apronLinks(i, strip) {
-  const x = fields[i].x + (i ? 44 : 78)
-  if (!i && [-216, -148, 103].includes(strip.lane))
-    return [...connector(strip.lane, -2).slice(0, -1), [78, 37, 0, 5]]
-  return [
-    [x, strip.lane, 0, 6],
-    [x, apron(i).z, 0, 5],
-  ]
+  return connector(i, strip.lane)
 }
 const wp = (p, v = 5) => [p.x, p.z, 0, v]
 const distanceTime = (a, b, heli) => dist(fields[a], fields[b]) / (heli ? 76 : 110) + (heli ? 14 : 64)
@@ -94,8 +88,9 @@ export class Airlift {
         v.lift?.batch === o.batch && v.base === o.base && !v.dead && v.heli === heli && v.entry === entry,
     )
     const gate = { ...start }
-    const side = Math.abs(start.x) > 15000 ? 'z' : 'x'
-    gate[side] += 60 + (o.id % 10) * 13
+    const side = Math.abs(start.x) === X ? 'z' : 'x'
+    const limit = side === 'z' ? Z : X
+    gate[side] = clamp(gate[side] + 60 + (o.id % 10) * 13, 19 - limit, limit - 19)
     Object.assign(u, gate, {
       at,
       mode: 'waiting',
@@ -341,7 +336,7 @@ export class Airlift {
     const claim = (i) => {
       const b = s.bases[i]
       const owner = this.byId.get(b.apron)
-      if (!i && !u.heli && !owner && this.traffic.some(crossingAprons)) return false
+      if (!u.heli && !owner && this.traffic.some((v) => v.base === i && crossingAprons(v))) return false
       if (!owner && b.priorityArrival?.until > s.t && b.priorityArrival.id !== u.id) return false
       if (owner && !owner.dead && owner.lift && owner !== u) return false
       b.apron = u.id
@@ -446,13 +441,13 @@ export class Airlift {
     // another minute. Keep the ramp, but release the lane once both aircraft
     // can pass the runway exit, even if the carrier stops farther downstream.
     if (
-      m.at === 0 &&
+      layout[m.at]?.strips.length > 1 &&
       m.started &&
       m.mergeLane != null &&
       (u.mode === 'loadTaxi' || u.mode === 'liftTaxi')
     ) {
-      const strip = layout[0].strips.find((r) => r.lane === m.mergeLane)
-      if (strip && strip.z < 0 && u.z > strip.z + taxiRadius(u) + maxTaxiRadius + 1) {
+      const strip = layout[m.at].strips.find((r) => r.lane === m.mergeLane)
+      if (strip && strip.z < fields[m.at].z && u.z > strip.z + taxiRadius(u) + maxTaxiRadius + 1) {
         if (u.mode === 'loadTaxi' && u.strip >= 0) release(this, u)
         delete m.mergeLane
       }
@@ -560,11 +555,11 @@ export class Airlift {
         // At an outpost the cargo ramp is directly south of the exit.
         // Going north to the parallel taxiway first causes a U-turn
         // across the runway in front of the next aircraft.
-        const x = !target && u.strip < 2 ? 64 : strip.x + strip.w - 2
+        const x = strip.paired ? strip.x + layout[target].strips[0].w : strip.x + strip.w - 2
         const links = apronLinks(target, strip)
         u.path = taxiPath(u, [
           [x, strip.z, 0, 3],
-          ...(target ? links.slice(1) : [[x, strip.lane, 0, 4], ...links]),
+          ...(x === strip.connector ? links.slice(1) : [[x, strip.lane, 0, 4], ...links]),
           wp(pad),
         ])
       }
